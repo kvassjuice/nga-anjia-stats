@@ -26,6 +26,12 @@ function isRetryable(error) {
   return ['NETWORK', 'TIMEOUT', 'RATE_LIMITED', 'PARSE_ERROR', 'EMPTY_RESPONSE'].includes(error?.code);
 }
 
+// 与 browser-client 一致：NGA 偶发截断响应（风控），用更长指数退避 + 冷却重试，
+// 并在首次截断后重新握手换一个访客会话。
+const DEFAULT_PARSE_RETRIES = 4;
+const DEFAULT_PARSE_COOLDOWN_MS = 15000;
+const MAX_PARSE_ATTEMPTS = 6;
+
 function storeResponseCookies(jar, headers) {
   const list = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
   for (const raw of list) {
@@ -51,6 +57,8 @@ export function createNodeClient(options = {}) {
   const requestDelayMs = Math.max(0, Number(options.requestDelayMs) || 300);
   const timeoutMs = Math.max(1000, Number(options.timeoutMs) || 20000);
   const retries = Math.min(5, Math.max(0, Number.isFinite(Number(options.retries)) ? Number(options.retries) : 2));
+  const parseRetries = Math.max(0, Number.isFinite(Number(options.parseRetries)) ? Number(options.parseRetries) : DEFAULT_PARSE_RETRIES);
+  const parseCooldownMs = Math.max(0, Number.isFinite(Number(options.parseCooldownMs)) ? Number(options.parseCooldownMs) : DEFAULT_PARSE_COOLDOWN_MS);
   const jar = new Map();
   let nextSlot = 0;
   let handshakePromise = null;
@@ -184,8 +192,12 @@ export function createNodeClient(options = {}) {
   async function getPage(tid, pageNo, { signal } = {}) {
     let lastError = null;
     let refreshedGuest = false;
+    let attempt = 0;
+    let parseFailures = 0;
+    let parseSessionRefreshed = false;
+    const parseLimit = Math.min(MAX_PARSE_ATTEMPTS - 1, Math.max(parseRetries, retries));
     await ensureHandshake(tid, signal);
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+    for (;;) {
       if (signal && signal.aborted) throw new AnjiaError('ABORTED', '已取消本次统计。');
       try {
         await waitTurn(signal);
@@ -205,8 +217,31 @@ export function createNodeClient(options = {}) {
         }
         if (err.code === 'ABORTED' || (signal && signal.aborted)) throw new AnjiaError('ABORTED', '已取消本次统计。');
         lastError = err;
-        if (!isRetryable(err) || attempt === retries) break;
-        await sleepAbortable(500 * (attempt + 1), signal);
+        if (!isRetryable(err)) break;
+        const isParse = err.code === 'PARSE_ERROR' || err.code === 'EMPTY_RESPONSE';
+        if (isParse) parseFailures += 1;
+        // 截断可能与当前访客会话相关：首次截断后换一个新会话再试
+        if (isParse && !parseSessionRefreshed && parseFailures >= 2) {
+          parseSessionRefreshed = true;
+          sessionReady = false;
+          try {
+            await ensureHandshake(tid, signal);
+          } catch {
+            // 握手失败不影响后续重试
+          }
+        }
+        const limit = isParse ? parseLimit : retries;
+        if (attempt >= limit) break;
+        attempt += 1;
+        if (isParse) {
+          const isLast = attempt >= parseLimit;
+          const backoff = isLast && parseCooldownMs > 0
+            ? parseCooldownMs
+            : Math.min(1000 * 2 ** (parseFailures - 1), 8000);
+          await sleepAbortable(backoff, signal);
+        } else {
+          await sleepAbortable(500 * attempt, signal);
+        }
       }
     }
     throw lastError;

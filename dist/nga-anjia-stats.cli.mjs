@@ -14,7 +14,7 @@ var __export = (target, all) => {
 var VERSION, PRODUCT_NAME, GENERATOR, NGA_HOSTS, DEFAULT_BASE_URL, BEIJING_OFFSET_SECONDS, DEFAULT_PAGE_SIZE, MAX_PAGES_LIMIT, MAX_CONTENT_CHARS, DEFAULT_CONFIG, RESULT_AUTHOR_MODES, MATCH_MODES;
 var init_constants = __esm({
   "src/core/constants.js"() {
-    VERSION = "1.2.0";
+    VERSION = "1.2.1";
     PRODUCT_NAME = "NGA 安价统计";
     GENERATOR = `${PRODUCT_NAME} v${VERSION}`;
     NGA_HOSTS = [
@@ -1674,20 +1674,39 @@ function mapNgaError({ code: code2, text, status }) {
   }
   return new AnjiaError("FORBIDDEN", `NGA 拒绝了本次读取：${plain || "未知错误"}`, {});
 }
+function isTruncatedJsonMessage(message) {
+  return /Unexpected end of JSON input|Unterminated string|Bad Unicode escape|Unterminated comment|No number after minus sign|Unexpected end of/iu.test(String(message || ""));
+}
 function parseThreadResponse(rawText) {
   let text = String(rawText ?? "").replace(/^\uFEFF/, "").trim();
   if (!text) throw new AnjiaError("EMPTY_RESPONSE", "NGA 接口返回了空内容，请稍后重试。");
   const jsonp = /^(?:window\.[A-Za-z0-9_$]+|var\s+[A-Za-z0-9_$]+)\s*=\s*/.exec(text);
   if (jsonp) text = text.slice(jsonp[0].length);
   text = text.replace(/;+\s*$/u, "");
+  if (/^<!doctype|<html[\s>]/iu.test(text) || /^<\?xml/u.test(text)) {
+    throw new AnjiaError(
+      "PARSE_ERROR",
+      "NGA 返回的是网页而不是 JSON 数据（可能触发了验证或风控）。脚本会自动重试；若持续失败，请稍等几分钟或在浏览器中正常打开该帖子后再试。",
+      { htmlResponse: true, snippet: text.slice(0, 200) }
+    );
+  }
   let json;
   try {
     json = JSON.parse(text);
   } catch (error) {
+    const cause = error?.message || String(error);
+    const looksTruncated = !/[}\]]$/u.test(text) || isTruncatedJsonMessage(cause);
+    if (looksTruncated) {
+      throw new AnjiaError(
+        "PARSE_ERROR",
+        "NGA 返回的数据在传输中被截断（偶发风控行为）。脚本会自动延长间隔重试；若持续失败，请等待 1-2 分钟后重试。",
+        { cause, truncated: true, receivedLength: text.length, head: text.slice(0, 80), tail: text.slice(-80) }
+      );
+    }
     throw new AnjiaError(
       "PARSE_ERROR",
-      "NGA 接口返回的内容不是合法 JSON（可能被截断或触发风控）。已自动重试仍失败，请稍后再试或缩小楼层范围。",
-      { cause: error.message }
+      "NGA 接口返回的内容不是合法 JSON，请稍后再试或缩小楼层范围。",
+      { cause }
     );
   }
   if (!json || typeof json !== "object") {
@@ -3406,6 +3425,9 @@ function sleepAbortable(ms, signal) {
 function isRetryable(error) {
   return ["NETWORK", "TIMEOUT", "RATE_LIMITED", "PARSE_ERROR", "EMPTY_RESPONSE"].includes(error?.code);
 }
+var DEFAULT_PARSE_RETRIES = 4;
+var DEFAULT_PARSE_COOLDOWN_MS = 15e3;
+var MAX_PARSE_ATTEMPTS = 6;
 function storeResponseCookies(jar, headers) {
   const list = typeof headers.getSetCookie === "function" ? headers.getSetCookie() : [];
   for (const raw of list) {
@@ -3424,6 +3446,8 @@ function createNodeClient(options = {}) {
   const requestDelayMs = Math.max(0, Number(options.requestDelayMs) || 300);
   const timeoutMs = Math.max(1e3, Number(options.timeoutMs) || 2e4);
   const retries = Math.min(5, Math.max(0, Number.isFinite(Number(options.retries)) ? Number(options.retries) : 2));
+  const parseRetries = Math.max(0, Number.isFinite(Number(options.parseRetries)) ? Number(options.parseRetries) : DEFAULT_PARSE_RETRIES);
+  const parseCooldownMs = Math.max(0, Number.isFinite(Number(options.parseCooldownMs)) ? Number(options.parseCooldownMs) : DEFAULT_PARSE_COOLDOWN_MS);
   const jar = /* @__PURE__ */ new Map();
   let nextSlot = 0;
   let handshakePromise = null;
@@ -3549,8 +3573,12 @@ function createNodeClient(options = {}) {
   async function getPage(tid, pageNo, { signal } = {}) {
     let lastError = null;
     let refreshedGuest = false;
+    let attempt = 0;
+    let parseFailures = 0;
+    let parseSessionRefreshed = false;
+    const parseLimit = Math.min(MAX_PARSE_ATTEMPTS - 1, Math.max(parseRetries, retries));
     await ensureHandshake(tid, signal);
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+    for (; ; ) {
       if (signal && signal.aborted) throw new AnjiaError("ABORTED", "已取消本次统计。");
       try {
         await waitTurn(signal);
@@ -3570,8 +3598,27 @@ function createNodeClient(options = {}) {
         }
         if (err.code === "ABORTED" || signal && signal.aborted) throw new AnjiaError("ABORTED", "已取消本次统计。");
         lastError = err;
-        if (!isRetryable(err) || attempt === retries) break;
-        await sleepAbortable(500 * (attempt + 1), signal);
+        if (!isRetryable(err)) break;
+        const isParse = err.code === "PARSE_ERROR" || err.code === "EMPTY_RESPONSE";
+        if (isParse) parseFailures += 1;
+        if (isParse && !parseSessionRefreshed && parseFailures >= 2) {
+          parseSessionRefreshed = true;
+          sessionReady = false;
+          try {
+            await ensureHandshake(tid, signal);
+          } catch {
+          }
+        }
+        const limit = isParse ? parseLimit : retries;
+        if (attempt >= limit) break;
+        attempt += 1;
+        if (isParse) {
+          const isLast = attempt >= parseLimit;
+          const backoff = isLast && parseCooldownMs > 0 ? parseCooldownMs : Math.min(1e3 * 2 ** (parseFailures - 1), 8e3);
+          await sleepAbortable(backoff, signal);
+        } else {
+          await sleepAbortable(500 * attempt, signal);
+        }
       }
     }
     throw lastError;

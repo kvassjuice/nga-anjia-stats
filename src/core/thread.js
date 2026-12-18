@@ -58,6 +58,11 @@ function mapNgaError({ code, text, status }) {
   return new AnjiaError('FORBIDDEN', `NGA 拒绝了本次读取：${plain || '未知错误'}`, {});
 }
 
+/** 判断 JSON.parse 的报错是否属于「响应被中途截断」的典型特征。 */
+function isTruncatedJsonMessage(message) {
+  return /Unexpected end of JSON input|Unterminated string|Bad Unicode escape|Unterminated comment|No number after minus sign|Unexpected end of/iu.test(String(message || ''));
+}
+
 /**
  * 解析 NGA `read.php?...&__output=11` 返回的 JSON 文本（也容忍 JSONP 包装）。
  * 负责把 NGA 的业务错误转成带中文说明的 AnjiaError。
@@ -70,15 +75,35 @@ export function parseThreadResponse(rawText) {
   if (jsonp) text = text.slice(jsonp[0].length);
   text = text.replace(/;+\s*$/u, '');
 
+  if (/^<!doctype|<html[\s>]/iu.test(text) || /^<\?xml/u.test(text)) {
+    throw new AnjiaError(
+      'PARSE_ERROR',
+      'NGA 返回的是网页而不是 JSON 数据（可能触发了验证或风控）。脚本会自动重试；若持续失败，请稍等几分钟或在浏览器中正常打开该帖子后再试。',
+      { htmlResponse: true, snippet: text.slice(0, 200) },
+    );
+  }
+
   let json;
   try {
     json = JSON.parse(text);
   } catch (error) {
-    // 截断 JSON 的常见情形：末尾多了一个不完整字段或存在裸控制字符
+    const cause = error?.message || String(error);
+    // 截断响应的可靠特征：JSON 在结构中途断开（不以 } 或 ] 结尾），
+    // 或报错为典型的“输入突然结束/字符串未闭合/Unicode 转义截断”。
+    const looksTruncated = !/[}\]]$/u.test(text) || isTruncatedJsonMessage(cause);
+    if (looksTruncated) {
+      // 截断是 NGA 偶发的风控行为（同一响应短时间内字节数固定，稍候自愈），
+      // 客户端会对该类错误做更长间隔的指数退避重试。
+      throw new AnjiaError(
+        'PARSE_ERROR',
+        'NGA 返回的数据在传输中被截断（偶发风控行为）。脚本会自动延长间隔重试；若持续失败，请等待 1-2 分钟后重试。',
+        { cause, truncated: true, receivedLength: text.length, head: text.slice(0, 80), tail: text.slice(-80) },
+      );
+    }
     throw new AnjiaError(
       'PARSE_ERROR',
-      'NGA 接口返回的内容不是合法 JSON（可能被截断或触发风控）。已自动重试仍失败，请稍后再试或缩小楼层范围。',
-      { cause: error.message },
+      'NGA 接口返回的内容不是合法 JSON，请稍后再试或缩小楼层范围。',
+      { cause },
     );
   }
   if (!json || typeof json !== 'object') {

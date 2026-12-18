@@ -23,6 +23,21 @@ test('parseThreadResponse 解析正常 JSON/JSONP，并把 NGA 错误映射为�
   assert.throws(() => parseThreadResponse(''), (e) => e.code === 'EMPTY_RESPONSE');
   assert.throws(() => parseThreadResponse('{bad json'), (e) => e.code === 'PARSE_ERROR');
 
+  // 截断响应：PARSE_ERROR 且带 truncated 标记，供客户端做专项重试
+  assert.throws(() => parseThreadResponse('{"data": {"__R": [{"lou": 0, "content": "abc'), (e) => {
+    assert.equal(e.code, 'PARSE_ERROR');
+    assert.equal(e.details.truncated, true);
+    assert.match(e.message, /截断/u);
+    return true;
+  });
+
+  // 返回 HTML 网页（风控/验证页面）：PARSE_ERROR 且带 htmlResponse 标记
+  assert.throws(() => parseThreadResponse('<!DOCTYPE html><html><body>verify</body></html>'), (e) => {
+    assert.equal(e.code, 'PARSE_ERROR');
+    assert.equal(e.details.htmlResponse, true);
+    return true;
+  });
+
   const visitor = JSON.stringify({ error: ['15:游客不能直接访问'], data: { __MESSAGE: [15, '游客不能直接访问', null, 403] } });
   assert.throws(() => parseThreadResponse(visitor), (e) => {
     assert.equal(e.code, 'FORBIDDEN');
@@ -133,6 +148,26 @@ test('createBrowserClient 对权限错误不重试，对 JSON 截断错误重试
   const page = await truncated.getPage(SAMPLE_TID, 1);
   assert.equal(page.thread.tid, SAMPLE_TID);
   assert.equal(calls, 2);
+
+  // 持久截断：即使 retries 很小，PARSE_ERROR 也按截断专属策略重试（parseRetries 次），全部失败后抛错
+  calls = 0;
+  const alwaysTruncated = createBrowserClient({
+    baseUrl: API_BASE,
+    requestDelayMs: 0,
+    retries: 0,
+    parseRetries: 3,
+    parseCooldownMs: 1,
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: true, status: 200, text: async () => '{"data": {' };
+    },
+  });
+  await assert.rejects(() => alwaysTruncated.getPage(SAMPLE_TID, 1), (e) => {
+    assert.equal(e.code, 'PARSE_ERROR');
+    assert.equal(e.details.truncated, true);
+    return true;
+  });
+  assert.equal(calls, 4); // 首次 + 3 次截断重试
 
   calls = 0;
   const notFound = createBrowserClient({
@@ -283,4 +318,33 @@ test('createNodeClient 对不存在帖子不重试，并在网络失败时给出
     fetchImpl: async () => { throw new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } }); },
   });
   await assert.rejects(() => offline.getPage(1, 1), (e) => e instanceof AnjiaError && e.code === 'NETWORK' && /ENOTFOUND/u.test(e.message));
+});
+
+test('createNodeClient 对截断响应做专项重试并刷新访客会话', async () => {
+  let apiCalls = 0;
+  let handshakes = 0;
+  const fetchImpl = async (url) => {
+    if (!url.includes('__output=11')) {
+      handshakes += 1;
+      return {
+        ok: false, status: 403,
+        headers: { getSetCookie: () => [`guestJs=token${handshakes}_t; Path=/`] },
+        text: async () => `guestJs=token${handshakes}_t;`,
+      };
+    }
+    apiCalls += 1;
+    return { ok: true, status: 200, headers: { getSetCookie: () => [] }, text: async () => '{"data": {' };
+  };
+  const client = createNodeClient({
+    baseUrl: API_BASE,
+    fetchImpl,
+    requestDelayMs: 0,
+    retries: 0,
+    parseRetries: 2,
+    parseCooldownMs: 1,
+  });
+  await assert.rejects(() => client.getPage(SAMPLE_TID, 1), (e) => e.code === 'PARSE_ERROR' && e.details.truncated === true);
+  // 首次 + 2 次截断重试 = 3 次 API；第 2 次失败后刷新会话 → 重新握手 1 次
+  assert.equal(apiCalls, 3);
+  assert.equal(handshakes, 2);
 });
