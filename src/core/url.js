@@ -138,8 +138,10 @@ function parseFloorValue(value, label, field) {
  * @param {string|number|null} [raw.floorTo]
  * @param {string|number|null} [raw.timeFrom]
  * @param {string|number|null} [raw.timeTo]
+ * @param {string|number|null} [raw.recentValue] 近 N 天/小时（与手动时间范围二选一）
+ * @param {'day'|'hour'|string} [raw.recentUnit]
  */
-export function parseQueryInput({ thread, floorFrom, floorTo, timeFrom, timeTo } = {}) {
+export function parseQueryInput({ thread, floorFrom, floorTo, timeFrom, timeTo, recentValue, recentUnit } = {}) {
   const parsedThread = parseThreadInput(thread);
   const floorFromValue = parseFloorValue(floorFrom, '起始楼层', 'floorFrom');
   const floorToValue = parseFloorValue(floorTo, '结束楼层', 'floorTo');
@@ -165,12 +167,36 @@ export function parseQueryInput({ thread, floorFrom, floorTo, timeFrom, timeTo }
     throw new AnjiaError('INVALID_INPUT', '时间范围的开始不能晚于结束。', { field: 'timeFrom' });
   }
 
+  // 近期范围：“近 N 天 / 近 N 小时”（自统计时刻向前滚动计算，与手动时间范围二选一）
+  let recent = null;
+  const recentRaw = recentValue === null || recentValue === undefined ? '' : String(recentValue).normalize('NFKC').trim();
+  if (recentRaw) {
+    if (timeFromValue !== null || timeToValue !== null) {
+      throw new AnjiaError('INVALID_INPUT', '手动时间范围与“近 N 天/小时”只能二选一，请清空其中一项。', { field: 'recent' });
+    }
+    if (!/^\d+$/.test(recentRaw)) {
+      throw new AnjiaError('INVALID_INPUT', '“近 N 天/小时”的 N 必须是正整数。', { field: 'recent' });
+    }
+    const n = Number(recentRaw);
+    const unitRaw = recentUnit === null || recentUnit === undefined ? '' : String(recentUnit).normalize('NFKC').trim().toLowerCase();
+    let unit = 'day';
+    if (['day', 'days', 'd', '天', '日'].includes(unitRaw) || unitRaw === '') unit = 'day';
+    else if (['hour', 'hours', 'h', '小时', '时'].includes(unitRaw)) unit = 'hour';
+    else throw new AnjiaError('INVALID_INPUT', '“近 N 天/小时”的单位只能是天或小时。', { field: 'recent' });
+    const max = unit === 'day' ? 3650 : 87600;
+    if (!Number.isSafeInteger(n) || n < 1 || n > max) {
+      throw new AnjiaError('INVALID_INPUT', `“近 N ${unit === 'day' ? '天' : '小时'}”的 N 必须在 1–${max} 之间。`, { field: 'recent' });
+    }
+    recent = { value: n, unit };
+  }
+
   return {
     ...parsedThread,
     floorFrom: floorFromValue,
     floorTo: floorToValue,
     timeFrom: timeFromValue,
     timeTo: timeToValue,
+    recent,
   };
 }
 
@@ -214,7 +240,12 @@ export function describeQueryScope(query) {
   else if (query.floorTo !== null) floorText = `第 0–${query.floorTo} 楼`;
 
   let timeText = '不限时间';
-  if (query.timeFrom !== null && query.timeTo !== null) {
+  if (query.recent) {
+    const label = query.recent.unit === 'day' ? `近 ${query.recent.value} 天` : `近 ${query.recent.value} 小时`;
+    timeText = query.timeFrom !== null && query.timeTo !== null
+      ? `${label}（${formatBound(query.timeFrom)} 至 ${formatBound(query.timeTo)}）`
+      : label;
+  } else if (query.timeFrom !== null && query.timeTo !== null) {
     timeText = `${formatBound(query.timeFrom)} 至 ${formatBound(query.timeTo)}`;
   } else if (query.timeFrom !== null) {
     timeText = `${formatBound(query.timeFrom)} 起`;

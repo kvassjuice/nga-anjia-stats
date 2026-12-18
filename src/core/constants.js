@@ -1,4 +1,4 @@
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 export const PRODUCT_NAME = 'NGA 安价统计';
 export const GENERATOR = `${PRODUCT_NAME} v${VERSION}`;
 
@@ -26,6 +26,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   hostUid: '',
   resultAuthors: 'host',
   dedupe: true,
+  weighting: true,
   matchMode: 'standard',
   customPattern: '',
   maxPages: 800,

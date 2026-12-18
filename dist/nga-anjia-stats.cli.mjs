@@ -14,7 +14,7 @@ var __export = (target, all) => {
 var VERSION, PRODUCT_NAME, GENERATOR, NGA_HOSTS, DEFAULT_BASE_URL, BEIJING_OFFSET_SECONDS, DEFAULT_PAGE_SIZE, MAX_PAGES_LIMIT, MAX_CONTENT_CHARS, DEFAULT_CONFIG, RESULT_AUTHOR_MODES, MATCH_MODES;
 var init_constants = __esm({
   "src/core/constants.js"() {
-    VERSION = "1.0.0";
+    VERSION = "1.1.0";
     PRODUCT_NAME = "NGA 安价统计";
     GENERATOR = `${PRODUCT_NAME} v${VERSION}`;
     NGA_HOSTS = [
@@ -37,6 +37,7 @@ var init_constants = __esm({
       hostUid: "",
       resultAuthors: "host",
       dedupe: true,
+      weighting: true,
       matchMode: "standard",
       customPattern: "",
       maxPages: 800,
@@ -292,7 +293,7 @@ function parseFloorValue(value, label, field) {
   }
   return num;
 }
-function parseQueryInput({ thread, floorFrom, floorTo, timeFrom, timeTo } = {}) {
+function parseQueryInput({ thread, floorFrom, floorTo, timeFrom, timeTo, recentValue, recentUnit } = {}) {
   const parsedThread = parseThreadInput(thread);
   const floorFromValue = parseFloorValue(floorFrom, "起始楼层", "floorFrom");
   const floorToValue = parseFloorValue(floorTo, "结束楼层", "floorTo");
@@ -316,12 +317,34 @@ function parseQueryInput({ thread, floorFrom, floorTo, timeFrom, timeTo } = {}) 
   if (timeFromValue !== null && timeToValue !== null && timeFromValue > timeToValue) {
     throw new AnjiaError("INVALID_INPUT", "时间范围的开始不能晚于结束。", { field: "timeFrom" });
   }
+  let recent = null;
+  const recentRaw = recentValue === null || recentValue === void 0 ? "" : String(recentValue).normalize("NFKC").trim();
+  if (recentRaw) {
+    if (timeFromValue !== null || timeToValue !== null) {
+      throw new AnjiaError("INVALID_INPUT", "手动时间范围与“近 N 天/小时”只能二选一，请清空其中一项。", { field: "recent" });
+    }
+    if (!/^\d+$/.test(recentRaw)) {
+      throw new AnjiaError("INVALID_INPUT", "“近 N 天/小时”的 N 必须是正整数。", { field: "recent" });
+    }
+    const n = Number(recentRaw);
+    const unitRaw = recentUnit === null || recentUnit === void 0 ? "" : String(recentUnit).normalize("NFKC").trim().toLowerCase();
+    let unit = "day";
+    if (["day", "days", "d", "天", "日"].includes(unitRaw) || unitRaw === "") unit = "day";
+    else if (["hour", "hours", "h", "小时", "时"].includes(unitRaw)) unit = "hour";
+    else throw new AnjiaError("INVALID_INPUT", "“近 N 天/小时”的单位只能是天或小时。", { field: "recent" });
+    const max = unit === "day" ? 3650 : 87600;
+    if (!Number.isSafeInteger(n) || n < 1 || n > max) {
+      throw new AnjiaError("INVALID_INPUT", `“近 N ${unit === "day" ? "天" : "小时"}”的 N 必须在 1–${max} 之间。`, { field: "recent" });
+    }
+    recent = { value: n, unit };
+  }
   return {
     ...parsedThread,
     floorFrom: floorFromValue,
     floorTo: floorToValue,
     timeFrom: timeFromValue,
-    timeTo: timeToValue
+    timeTo: timeToValue,
+    recent
   };
 }
 function parseUidList(value, label = "UID") {
@@ -354,7 +377,10 @@ function describeQueryScope(query) {
   else if (query.floorFrom !== null) floorText = `第 ${query.floorFrom} 楼起`;
   else if (query.floorTo !== null) floorText = `第 0–${query.floorTo} 楼`;
   let timeText = "不限时间";
-  if (query.timeFrom !== null && query.timeTo !== null) {
+  if (query.recent) {
+    const label = query.recent.unit === "day" ? `近 ${query.recent.value} 天` : `近 ${query.recent.value} 小时`;
+    timeText = query.timeFrom !== null && query.timeTo !== null ? `${label}（${formatBound(query.timeFrom)} 至 ${formatBound(query.timeTo)}）` : label;
+  } else if (query.timeFrom !== null && query.timeTo !== null) {
     timeText = `${formatBound(query.timeFrom)} 至 ${formatBound(query.timeTo)}`;
   } else if (query.timeFrom !== null) {
     timeText = `${formatBound(query.timeFrom)} 起`;
@@ -579,9 +605,328 @@ var init_text = __esm({
     TABLE_CELL_CLOSE_RE = /\[\/td\]/gi;
     SIMPLE_FORMAT_RE = /\[\/?(?:b|i|u|s|del|strike|sub|sup|center|left|right|indent|quote|code|preview|tid|pid|color|size|font|align|background|bgcolor|table|tr|td|th|h|list|\*)(?:=[^\]]*)?\]/gi;
     EMOTICON_RE = /\[s:[^\]\s]{1,30}\]/gi;
-    LEADING_LIST_RE = /^\s*(?:[-*•·]\s+|\d{1,2}\s*[、.．)）]\s*)/;
+    LEADING_LIST_RE = /^\s*(?:[-*•·]\s+|\d{1,2}\s*[、.．)）:：]\s*)/;
     SEPARATOR_ONLY_RE = /^[\s\-—=~*_·•.。、,，;；:：!！?？…]+$/;
     SEPARATOR_WORD_RE = /^(?:[一二三四五六七八九十百]+|\d{1,3})[、.．)）]?$/;
+  }
+});
+
+// src/core/weights.js
+function roundWeight(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 1;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+function formatWeight(value) {
+  const n = roundWeight(value);
+  return String(n);
+}
+function parseWeightNumber(raw) {
+  const text = String(raw ?? "").normalize("NFKC").trim();
+  if (!text) return null;
+  let value = NaN;
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    value = Number(text);
+  } else if (/^[零〇一二两三四五六七八九十]{1,3}$/.test(text)) {
+    if (text.length === 1) value = CN_DIGITS[text] ?? NaN;
+    else if (text[0] === "十") value = 10 + (CN_DIGITS[text[1]] ?? 0) * (text.length === 2 ? 1 : 0);
+    else if (text[1] === "十") value = (CN_DIGITS[text[0]] ?? 0) * 10 + (text[2] ? CN_DIGITS[text[2]] ?? 0 : 0);
+    else value = NaN;
+  }
+  if (!Number.isFinite(value) || value <= 0 || value > MAX_WEIGHT_PER_MARKER) return null;
+  return roundWeight(value);
+}
+function matchBracketMarker(innerRaw) {
+  const inner = innerRaw.normalize("NFKC").trim().replace(/\s+/g, " ");
+  if (!inner) return null;
+  const num = "([0-9]+(?:\\.[0-9]+)?|[零〇一二两三四五六七八九十]{1,3})";
+  let m;
+  m = new RegExp(`^(?:权重|weight)\\s*(?:[×x*]\\s*|[:=]\\s*|为\\s*|是\\s*)?${num}\\s*(?:倍)?(?:\\s*(?:的)?(?:权重|加权))?$`, "i").exec(inner);
+  if (m) {
+    const value = parseWeightNumber(m[1]);
+    return value === null ? null : { type: "set", value };
+  }
+  m = new RegExp(`^(?:权重|weight)\\s*\\+\\s*${num}\\s*(?:倍|点|份|票)?$`, "i").exec(inner);
+  if (m) {
+    const value = parseWeightNumber(m[1]);
+    return value === null ? null : { type: "add", value };
+  }
+  m = new RegExp(`^${num}\\s*倍(?:的)?(?:权重|加权)$`, "i").exec(inner);
+  if (m) {
+    const value = parseWeightNumber(m[1]);
+    return value === null ? null : { type: "set", value };
+  }
+  m = new RegExp(`^(?:加权|增加?|追加)\\s*(?:[:=]\\s*)?(?:\\+\\s*)?${num}?\\s*(?:倍|点|份|票)?\\s*(?:权重|加权)?$`, "i").exec(inner);
+  if (m && /^(?:加权|增加?|追加)/.test(inner)) {
+    const value = parseWeightNumber(m[1] ?? "1");
+    return value === null ? null : { type: "add", value };
+  }
+  if (/^权重$/.test(inner)) return { type: "add", value: 1 };
+  return null;
+}
+function stripBracketMarkers(line, sets, adds, markers) {
+  let out = line;
+  let changed = true;
+  let guard = 0;
+  while (changed && guard < 6) {
+    changed = false;
+    guard += 1;
+    out = out.replace(BRACKET_MARKER_RE, (whole, inner, offset, str) => {
+      const parsed = matchBracketMarker(inner);
+      if (!parsed) return whole;
+      if (parsed.type === "set") sets.push(parsed.value);
+      else adds.push(parsed.value);
+      markers.push({ type: parsed.type, value: parsed.value, raw: whole });
+      changed = true;
+      void offset;
+      void str;
+      return "";
+    });
+  }
+  return out;
+}
+function applyUnbracketedMarker(rawLine, sets, adds, markers) {
+  const trimmed = rawLine.trim();
+  if (!trimmed) return rawLine;
+  const trailing = "(?:[。.!！~～]+)?\\s*$";
+  let m;
+  const wholePatterns = [
+    { re: new RegExp(`^(?:权重|weight)\\s*(?:[：:=×xX*]\\s*|为\\s*|是\\s*)?(${NUM_PATTERN})\\s*倍?${trailing}`, "iu"), type: "set" },
+    { re: new RegExp(`^(?:权重|weight)\\s*[+＋]\\s*(${NUM_PATTERN})\\s*(?:倍|点|份|票)?${trailing}`, "iu"), type: "add" },
+    { re: new RegExp(`^(${NUM_PATTERN})\\s*倍(?:的)?(?:权重|加权)${trailing}`, "iu"), type: "set" },
+    { re: new RegExp(`^(?:加权)\\s*(?:[：:=]\\s*)?(?:[+＋]\\s*)?(${NUM_PATTERN})?\\s*(?:倍|点|份|票)?${trailing}`, "iu"), type: "add" },
+    { re: new RegExp(`^[+＋]?\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权)${trailing}`, "iu"), type: "add" },
+    { re: new RegExp(`^(?:加|增加|追加)\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权)${trailing}`, "iu"), type: "add" }
+  ];
+  for (const { re, type } of wholePatterns) {
+    m = re.exec(trimmed);
+    if (!m) continue;
+    const isWeightedWord = /^加权/.test(trimmed);
+    const rawNum = m[1];
+    if (rawNum === void 0 && !isWeightedWord) continue;
+    const value = parseWeightNumber(rawNum === void 0 ? "1" : rawNum);
+    if (value === null) continue;
+    if (type === "set") sets.push(value);
+    else adds.push(value);
+    markers.push({ type, value, raw: trimmed });
+    return "";
+  }
+  const endPatterns = [
+    { re: new RegExp(`(?:[\\s,，;；、]+)((?:权重|weight)\\s*(?:[：:=×xX*]\\s*|为\\s*|是\\s*)?(${NUM_PATTERN})\\s*倍?)\\s*${trailing}`, "iu"), type: "set" },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((?:权重|weight)\\s*[+＋]\\s*(${NUM_PATTERN})\\s*(?:倍|点|份|票)?)\\s*${trailing}`, "iu"), type: "add" },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((${NUM_PATTERN})\\s*倍(?:的)?(?:权重|加权))\\s*${trailing}`, "iu"), type: "set" },
+    { re: new RegExp(`(?:[\\s,，;；、]+)(加权(?:\\s*[+＋]\\s*(${NUM_PATTERN}))?)\\s*${trailing}`, "u"), type: "add" },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((?:加|增加|追加)\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权))\\s*${trailing}`, "u"), type: "add" },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((?:[+＋]\\s*)?(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权))\\s*${trailing}`, "u"), type: "add" }
+  ];
+  for (const { re, type } of endPatterns) {
+    m = re.exec(trimmed);
+    if (!m) continue;
+    const rawNum = m[2];
+    let value = null;
+    if (rawNum === void 0) {
+      if (!/加权/.test(m[1])) continue;
+      value = 1;
+    } else {
+      value = parseWeightNumber(rawNum);
+    }
+    if (value === null) continue;
+    if (type === "set") sets.push(value);
+    else adds.push(value);
+    markers.push({ type, value, raw: m[1].trim() });
+    return trimmed.slice(0, m.index).replace(/[\s,，;；、]+$/u, "").trimEnd();
+  }
+  return rawLine;
+}
+function parseWeightAnnotations(rawContent) {
+  const original = String(rawContent ?? "");
+  if (!original) {
+    return { content: "", weight: 1, baseSet: 1, addSum: 0, changed: false, markers: [] };
+  }
+  if (!/权重|加权|weight/i.test(original)) {
+    return { content: original, weight: 1, baseSet: 1, addSum: 0, changed: false, markers: [] };
+  }
+  const sets = [];
+  const adds = [];
+  const markers = [];
+  const lines = original.split("\n");
+  const outLines = [];
+  for (const line of lines) {
+    let current = stripBracketMarkers(line, sets, adds, markers);
+    for (let i = 0; i < 3 && current.trim(); i += 1) {
+      const before = current;
+      current = applyUnbracketedMarker(current, sets, adds, markers);
+      if (current === before) break;
+    }
+    if (line.trim() && !current.trim()) continue;
+    outLines.push(current);
+  }
+  if (!markers.length) {
+    return { content: original, weight: 1, baseSet: 1, addSum: 0, changed: false, markers: [] };
+  }
+  let content = outLines.join("\n");
+  content = content.split("\n").map((line) => line.replace(/^[ \t]+|[ \t]+$/g, "").replace(/[ \t]{2,}/g, " ")).join("\n");
+  content = normalizePlainText(content, { keepParagraphs: true });
+  content = content.replace(/[ \t]*[，,；;、]+[ \t]*$/u, "").trim();
+  const baseSet = sets.length ? Math.max(...sets) : 1;
+  const addSum = roundWeight(adds.reduce((sum, n) => sum + n, 0));
+  const weight = Math.min(MAX_SUBMISSION_WEIGHT, roundWeight(baseSet + addSum));
+  return { content, weight, baseSet, addSum, changed: true, markers };
+}
+function stripWrappingMarks(text) {
+  let s = String(text ?? "").trim();
+  s = s.replace(/^[《「『【\[（(]+/u, "").replace(/[》」』】\]）)]+$/u, "").trim();
+  s = s.replace(/^[“”"'‘’]+|[“”"'‘’]+$/gu, "").trim();
+  return s;
+}
+function cleanVoteTargetText(raw) {
+  if (raw === null || raw === void 0) return null;
+  let s = String(raw).normalize("NFKC").trim();
+  s = s.replace(/^[：:]\s*/u, "").replace(/[。.!！~～]+$/u, "").trim();
+  s = stripWrappingMarks(s);
+  for (let i = 0; i < 4; i += 1) {
+    const next = s.replace(/^(?:我也|我要|我想|我选择|我选|我投|我|再|也|顺便|这边|这里|支持|附议|投给|给|为|帮|替)\s*/u, "").trim();
+    if (next === s) break;
+    s = next;
+  }
+  s = stripWrappingMarks(s);
+  if (!s) return null;
+  if (Array.from(s).length > 30) return null;
+  if (/[，,。；;！!？?：:\n]/u.test(s)) return null;
+  if (/^(?:这个|那个|这|那|它|他|她|大家|所有人|每人|有人|没人|可以|不能|不可以|不要|别|禁止|无法|不行|没用|没有|不打算|不想|不需要|不用|不值得|不准备|规则|权重|还能|也能|怎么|如何|什么|为什么|为啥|是否|能否|吗|呢|吧)/u.test(s)) return null;
+  if (/(?:规则|机制|算法|概率|方法|方式|说明|计算|是什么|怎么算|怎么用|有用|没用|行不行|可以不|能不能|还能|也能|不要|不能|无法|禁止)$/u.test(s)) return null;
+  return s;
+}
+function extractWeightVoteLines(cleanedText) {
+  const source = String(cleanedText ?? "");
+  if (!source || !WEIGHT_WORD_RE.test(source)) {
+    return { votes: [], remainingText: source };
+  }
+  const lines = source.split("\n");
+  const votes = [];
+  const out = [];
+  for (const line of lines) {
+    const normalized = line.normalize("NFKC").trim();
+    let vote = null;
+    if (normalized && WEIGHT_WORD_RE.test(normalized)) {
+      const m = parseVoteLine(normalized);
+      if (m) vote = m;
+    }
+    if (vote) {
+      votes.push(vote);
+      out.push("");
+    } else {
+      out.push(line);
+    }
+  }
+  return { votes, remainingText: normalizePlainText(out.join("\n"), { keepParagraphs: true }) };
+}
+function parseVoteLine(normalizedLine) {
+  const trailing = "(?:[。.!！~～]+)?";
+  let m;
+  m = new RegExp(`^(?:安价\\s*(?:\\d{1,2}|[一二三四五六七八九十]{1,3})?\\s*:?\\s*)?加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, "u").exec(normalizedLine);
+  if (m) {
+    const weight = m[1] ? parseVoteWeight(m[2]) : 1;
+    return { targetText: null, weight, raw: normalizedLine, kind: "bare" };
+  }
+  m = new RegExp(`^(?:给|为|帮|替|投给)\\s*(.+?)\\s*加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, "u").exec(normalizedLine);
+  if (m) {
+    const targetText = cleanVoteTargetText(m[1]);
+    if (targetText) return { targetText, weight: m[2] ? parseVoteWeight(m[3]) : 1, raw: normalizedLine, kind: "prefix" };
+  }
+  const trailingWeight = /^(.*?\S)\s*([+*x×])\s*(\d{1,2})\s*(?:[。.!！~～]+)?$/u.exec(normalizedLine);
+  const lineBody = trailingWeight ? trailingWeight[1] : normalizedLine.replace(/[。.!！~～]+$/u, "").trim();
+  const tailWeight = trailingWeight ? parseVoteWeight(trailingWeight[3]) : 1;
+  m = /^加权\s*:\s*(.+?)\s*$/u.exec(lineBody);
+  if (m) {
+    const targetText = cleanVoteTargetText(m[1]);
+    if (targetText) return { targetText, weight: tailWeight, raw: normalizedLine, kind: "colon" };
+  }
+  m = /^加权\s+(.+?)\s*$/u.exec(lineBody);
+  if (m) {
+    const rawTarget = m[1].trim();
+    if (!/^(?:规则|机制|算法|概率|方法|方式|说明|是什么|怎么|如何|什么)/u.test(rawTarget)) {
+      const targetText = cleanVoteTargetText(rawTarget);
+      if (targetText && Array.from(targetText).length <= 24) {
+        return { targetText, weight: tailWeight, raw: normalizedLine, kind: "space" };
+      }
+    }
+  }
+  m = new RegExp(`^(.+?)\\s*加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, "u").exec(normalizedLine);
+  if (m) {
+    const targetText = cleanVoteTargetText(m[1]);
+    if (targetText && Array.from(targetText).length <= 24) {
+      return { targetText, weight: m[2] ? parseVoteWeight(m[3]) : 1, raw: normalizedLine, kind: "suffix" };
+    }
+  }
+  return null;
+}
+function parseVoteWeight(raw) {
+  const n = Number(String(raw).normalize("NFKC"));
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.min(MAX_WEIGHT_PER_MARKER, roundWeight(n));
+}
+function extractQuoteInfo(rawContent) {
+  const text = String(rawContent ?? "");
+  if (!/\[quote(?:=[^\]]*)?\]/i.test(text)) return null;
+  const tokenRe = /\[(\/?)quote(?:=[^\]]*)?\]/gi;
+  let depth = 0;
+  let start = -1;
+  let end = -1;
+  let m;
+  while (m = tokenRe.exec(text)) {
+    if (m[1] !== "/") {
+      if (depth === 0) start = tokenRe.lastIndex;
+      depth += 1;
+    } else if (depth > 0) {
+      depth -= 1;
+      if (depth === 0) {
+        end = m.index;
+        break;
+      }
+    }
+  }
+  if (start < 0) return null;
+  const inner = text.slice(start, end >= 0 ? end : text.length);
+  const pidMatch = /^\s*\[pid=(\d+)(?:,(\d+),(\d+))?\]/i.exec(inner);
+  const pid = pidMatch ? Number(pidMatch[1]) : null;
+  const tid = pidMatch && pidMatch[2] ? Number(pidMatch[2]) : null;
+  const page = pidMatch && pidMatch[3] ? Number(pidMatch[3]) : null;
+  const uidMatch = /Post by \[uid=(\d+)\]/i.exec(inner.slice(0, 240));
+  const uid = uidMatch ? Number(uidMatch[1]) : null;
+  let body = inner;
+  const header = /^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*(?:\[b\])?[\s\S]*?Post by \[uid=\d+\][\s\S]*?\[\/b\]\s*/i.exec(body);
+  if (header) body = body.slice(header[0].length);
+  else body = body.replace(/^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*/i, "");
+  let cleaned = "";
+  try {
+    cleaned = cleanUbbToText(body);
+  } catch {
+    cleaned = "";
+  }
+  return {
+    pid: Number.isFinite(pid) && pid > 0 ? pid : null,
+    tid: Number.isFinite(tid) && tid > 0 ? tid : null,
+    page: Number.isFinite(page) && page > 0 ? page : null,
+    uid: Number.isFinite(uid) && uid > 0 ? uid : null,
+    text: truncateText(cleaned.replace(/\s+/g, " ").trim(), 500)
+  };
+}
+function describeWeightMarkers(markers) {
+  if (!Array.isArray(markers) || !markers.length) return "";
+  return markers.map((m) => m.raw || `${m.type === "set" ? "权重" : "加权+"}${formatWeight(m.value)}`).join(" ");
+}
+var MAX_WEIGHT_PER_MARKER, MAX_SUBMISSION_WEIGHT, NUM_PATTERN, NUM_RE, CN_DIGITS, BRACKET_MARKER_RE, WEIGHT_WORD_RE;
+var init_weights = __esm({
+  "src/core/weights.js"() {
+    init_text();
+    MAX_WEIGHT_PER_MARKER = 100;
+    MAX_SUBMISSION_WEIGHT = 1e3;
+    NUM_PATTERN = "(?:[0-9０-９]+(?:[.．][0-9０-９]+)?|[零〇一二两三四五六七八九十]{1,3})";
+    NUM_RE = new RegExp(`^(${NUM_PATTERN})$`, "u");
+    CN_DIGITS = { 零: 0, "〇": 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+    BRACKET_MARKER_RE = /[（(【\[{｛]\s*([^（）()【】\[\]{}｛｝]{1,24}?)\s*[）)】\]}｝]/gu;
+    WEIGHT_WORD_RE = /加权/u;
   }
 });
 
@@ -677,6 +1022,19 @@ function detectLineTriggers(line, allowCategory) {
       });
     }
   }
+  for (const triggerRe of [SLOT_TRIGGER_RE, COPY_TRIGGER_RE]) {
+    triggerRe.lastIndex = 0;
+    while (m = triggerRe.exec(line)) {
+      if (isAllowedQualifierPrefix(line.slice(0, m.index))) {
+        triggers.push({
+          startCol: m.index,
+          contentCol: m.index + m[0].length,
+          kind: "slot",
+          inline: line.slice(m.index + m[0].length)
+        });
+      }
+    }
+  }
   if (allowCategory) {
     const category = parseCategoryTrigger(line);
     if (category) triggers.push(category);
@@ -698,16 +1056,34 @@ function classifyContent(content) {
   if (PLACEHOLDER_WORDS.test(compact)) return { valid: false, reason: "占位或无效内容" };
   return { valid: true, reason: null, content: cleaned };
 }
-function buildItem(content, meta, mode) {
+function buildItem(content, meta, mode, weightInfo = null) {
   const label = makeLabel(content);
+  const weight = weightInfo && Number.isFinite(weightInfo.weight) ? weightInfo.weight : 1;
   return {
     ...meta,
     content,
     label,
     key: makeProjectKey(content),
     labelKey: normalizeContentKey(label),
-    mode
+    mode,
+    weight,
+    weightMarkers: weightInfo ? weightInfo.markers.map((m) => m.raw) : [],
+    weightSource: weightInfo ? describeWeightMarkers(weightInfo.markers) : ""
   };
+}
+function pushExtracted(rawContent, meta, mode, { items, invalid, allowWeights = true }) {
+  const original = cleanBlockContent(rawContent);
+  const stripped = allowWeights ? parseWeightAnnotations(original) : { content: original, weight: 1, changed: false, markers: [] };
+  const content = stripped.changed ? stripped.content : original;
+  let verdict = classifyContent(content);
+  if (!verdict.valid && stripped.changed && !content) {
+    verdict = { valid: false, reason: "仅包含权重标记" };
+  }
+  if (verdict.valid) {
+    items.push(buildItem(verdict.content, meta, mode, stripped.changed ? stripped : null));
+  } else {
+    invalid.push({ ...meta, content: original, reason: verdict.reason });
+  }
 }
 function extractAnjiaFromText(text, options = {}) {
   const matchMode = options.matchMode || "standard";
@@ -715,6 +1091,7 @@ function extractAnjiaFromText(text, options = {}) {
     throw new AnjiaError("INVALID_CONFIG", `未知的匹配模式“${matchMode}”。`, { field: "matchMode" });
   }
   const source = String(text ?? "");
+  const allowWeights = options.weighting !== false;
   const items = [];
   const invalid = [];
   if (matchMode === "custom") {
@@ -729,14 +1106,8 @@ function extractAnjiaFromText(text, options = {}) {
         continue;
       }
       const rawContent = match.length > 1 && match[1] !== void 0 ? match[1] : match[0];
-      const content = cleanBlockContent(rawContent);
       const meta = { trigger: "custom", line: null, rawLength: match[0].length };
-      const verdict = classifyContent(content);
-      if (verdict.valid) {
-        items.push(buildItem(verdict.content, meta, matchMode));
-      } else {
-        invalid.push({ ...meta, content, reason: verdict.reason });
-      }
+      pushExtracted(rawContent, meta, matchMode, { items, invalid, allowWeights });
     }
     return { items, invalid, matchedCount: items.length + invalid.length, pattern: display };
   }
@@ -759,27 +1130,24 @@ function extractAnjiaFromText(text, options = {}) {
     const following = [];
     for (let j = trigger.line + 1; j <= followingEnd; j += 1) following.push(lines[j]);
     const rawBlock = [inline, ...following].join("\n").replace(/^\n+/, "");
-    const content = cleanBlockContent(rawBlock);
     const meta = { trigger: trigger.kind, line: trigger.line, rawLength: rawBlock.length };
-    const verdict = classifyContent(content);
-    if (verdict.valid) {
-      items.push(buildItem(verdict.content, meta, matchMode));
-    } else {
-      invalid.push({ ...meta, content, reason: verdict.reason });
-    }
+    pushExtracted(rawBlock, meta, matchMode, { items, invalid, allowWeights });
   }
   return { items, invalid, matchedCount: items.length + invalid.length };
 }
-var QUALIFIER_TOKEN, QUALIFIER_TOKEN_RE, LIST_MARKER_START_RE, COLON_TRIGGER_RE, CATEGORY_WORDS, CATEGORY_ALT, CATEGORY_LINE_RE, CALL_WORD_RE, PLACEHOLDER_WORDS, PUNCT_ONLY_RE;
+var QUALIFIER_TOKEN, QUALIFIER_TOKEN_RE, LIST_MARKER_START_RE, COLON_TRIGGER_RE, SLOT_TRIGGER_RE, COPY_TRIGGER_RE, CATEGORY_WORDS, CATEGORY_ALT, CATEGORY_LINE_RE, CALL_WORD_RE, PLACEHOLDER_WORDS, PUNCT_ONLY_RE;
 var init_triggers = __esm({
   "src/core/triggers.js"() {
     init_errors();
     init_constants();
     init_text();
+    init_weights();
     QUALIFIER_TOKEN = "第[一二三四五六七八九十百零〇两\\d]+(?:个|次|轮|条|项)?|自己的?|我的?|再|补充|追加|更正|修改|替换|长期|角色|人物|武学|强化(?:兑换)?|兑换|血统|技能|武器|装备|道具|魔法|器官|物品|设计|候选";
     QUALIFIER_TOKEN_RE = new RegExp(`^(?:${QUALIFIER_TOKEN})\\s*`, "u");
     LIST_MARKER_START_RE = /^[-*•·]\s+/;
     COLON_TRIGGER_RE = /安价[ \t]*[：:]/gu;
+    SLOT_TRIGGER_RE = /安价[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})[ \t]*[：:]/gu;
+    COPY_TRIGGER_RE = /安价[ \t]*副本[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})?[ \t]*[：:]/gu;
     CATEGORY_WORDS = [
       "武器",
       "装备",
@@ -842,6 +1210,7 @@ function toInteger(value, fallback, { min, max, field, label }) {
 function normalizeRunConfig(raw = {}) {
   const includeOp = toBoolean(raw.includeOp, DEFAULT_CONFIG.includeOp, "includeOp", "包含主楼");
   const dedupe = toBoolean(raw.dedupe, DEFAULT_CONFIG.dedupe, "dedupe", "去重");
+  const weighting = toBoolean(raw.weighting, DEFAULT_CONFIG.weighting, "weighting", "加权解析");
   const matchMode = raw.matchMode === void 0 || raw.matchMode === null || raw.matchMode === "" ? DEFAULT_CONFIG.matchMode : String(raw.matchMode);
   if (!MATCH_MODES.includes(matchMode)) {
     throw new AnjiaError("INVALID_CONFIG", `匹配模式只能是 ${MATCH_MODES.join(" / ")}。`, { field: "matchMode" });
@@ -858,6 +1227,7 @@ function normalizeRunConfig(raw = {}) {
     hostUids,
     resultAuthors,
     dedupe,
+    weighting,
     matchMode,
     customPattern,
     maxPages: toInteger(raw.maxPages, DEFAULT_CONFIG.maxPages, {
@@ -899,10 +1269,13 @@ var init_config = __esm({
       floorTo: "",
       timeFrom: "",
       timeTo: "",
+      recentValue: "",
+      recentUnit: "day",
       includeOp: DEFAULT_CONFIG.includeOp,
       hostUid: "",
       resultAuthors: DEFAULT_CONFIG.resultAuthors,
       dedupe: DEFAULT_CONFIG.dedupe,
+      weighting: DEFAULT_CONFIG.weighting,
       matchMode: DEFAULT_CONFIG.matchMode,
       customPattern: "",
       maxPages: DEFAULT_CONFIG.maxPages,
@@ -922,6 +1295,84 @@ init_time();
 init_url();
 init_text();
 init_triggers();
+init_weights();
+
+// src/core/listing.js
+var MAX_SLOT_ENTRIES = 5e3;
+function buildSlotList({ items = [], submissions = [] } = {}) {
+  const events = [];
+  let seq = 0;
+  const pushSlots = (base, rawWeight) => {
+    const weight = Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 1;
+    const slots = Math.max(1, Math.round(weight));
+    for (let i = 0; i < slots; i += 1) {
+      events.push({
+        ...base,
+        weight,
+        slots,
+        slotNo: i + 1,
+        _seq: seq
+      });
+      seq += 1;
+    }
+  };
+  for (const s of submissions) {
+    pushSlots({
+      label: s.label,
+      itemIndex: s.itemIndex ?? null,
+      itemKey: null,
+      source: "submission",
+      floor: s.floor ?? null,
+      pid: s.pid ?? null,
+      page: s.page ?? null,
+      postTs: s.postTs ?? null,
+      timeText: s.timeText || "",
+      participantName: s.participantName || "",
+      selfWeight: false
+    }, s.weight ?? 1);
+  }
+  for (const item of items) {
+    for (const vote of item.weightVotes || []) {
+      pushSlots({
+        label: item.label,
+        itemIndex: item.index ?? null,
+        itemKey: item.key ?? null,
+        source: "vote",
+        floor: vote.floor ?? null,
+        pid: vote.pid ?? null,
+        page: vote.page ?? null,
+        postTs: vote.postTs ?? null,
+        timeText: vote.timeText || "",
+        participantName: vote.participantName || "",
+        selfWeight: Boolean(vote.selfWeight),
+        isDuplicateVote: Boolean(vote.isDuplicate)
+      }, vote.weight ?? 1);
+    }
+  }
+  const floorKey = (n) => Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+  const sourceRank = (src) => src === "submission" ? 0 : 1;
+  events.sort((a, b) => floorKey(a.floor) - floorKey(b.floor) || (a.postTs ?? Number.MAX_SAFE_INTEGER) - (b.postTs ?? Number.MAX_SAFE_INTEGER) || sourceRank(a.source) - sourceRank(b.source) || a._seq - b._seq);
+  const totalSlots = events.length;
+  const truncated = totalSlots > MAX_SLOT_ENTRIES;
+  const kept = truncated ? events.slice(0, MAX_SLOT_ENTRIES) : events;
+  const entries = kept.map((e, idx) => {
+    const { _seq, slots, slotNo, ...rest } = e;
+    void _seq;
+    void slots;
+    return { index: idx + 1, ...rest, slotNo };
+  });
+  return {
+    total: entries.length,
+    totalBeforeTruncation: totalSlots,
+    truncated,
+    roundedFractionalWeights: events.some((e) => !Number.isInteger(e.weight)),
+    entries
+  };
+}
+function renderSlotList(slotList) {
+  const entries = slotList && Array.isArray(slotList.entries) ? slotList.entries : [];
+  return entries.map((e) => `${e.index}${e.label}`).join("\n");
+}
 
 // src/core/results.js
 init_text();
@@ -1322,6 +1773,7 @@ init_url();
 init_time();
 init_text();
 init_triggers();
+init_weights();
 function throwIfAborted(signal) {
   if (signal && signal.aborted) {
     throw new AnjiaError("ABORTED", "已取消本次统计。");
@@ -1390,6 +1842,14 @@ function pageMinTimestamp(page) {
   }
   return min;
 }
+function pageMaxTimestamp(page) {
+  let max = null;
+  for (const row of page.rows || []) {
+    const ts = extractPostTimestamp(row);
+    if (ts !== null && (max === null || ts > max)) max = ts;
+  }
+  return max;
+}
 function compareNullableNumber(a, b, nullLast = true) {
   if (a === b) return 0;
   if (a === null || a === void 0) return nullLast ? 1 : -1;
@@ -1433,9 +1893,20 @@ async function analyzeThread({
   const tid = Number(query.tid);
   const floorFrom = query.floorFrom ?? null;
   const floorTo = query.floorTo ?? null;
-  const timeFrom = query.timeFrom ?? null;
-  const timeTo = query.timeTo ?? null;
-  const normalizedQuery = { ...query, tid, floorFrom, floorTo, timeFrom, timeTo };
+  const recent = query.recent && Number.isInteger(query.recent.value) && query.recent.value > 0 ? { value: query.recent.value, unit: query.recent.unit === "hour" ? "hour" : "day" } : null;
+  let timeFrom = query.timeFrom ?? null;
+  let timeTo = query.timeTo ?? null;
+  if (recent) {
+    if (timeFrom !== null || timeTo !== null) {
+      throw new AnjiaError("INVALID_INPUT", "手动时间范围与“近 N 天/小时”只能二选一，请清空其中一项。", { field: "recent" });
+    }
+    const nowInput = now instanceof Date ? now : new Date(now);
+    const nowSec = Math.floor((Number.isNaN(nowInput.getTime()) ? Date.now() : nowInput.getTime()) / 1e3);
+    timeTo = nowSec;
+    timeFrom = nowSec - recent.value * (recent.unit === "hour" ? 3600 : 86400);
+  }
+  const recentLabel = recent ? recent.unit === "day" ? `近 ${recent.value} 天` : `近 ${recent.value} 小时` : "";
+  const normalizedQuery = { ...query, tid, floorFrom, floorTo, timeFrom, timeTo, recent };
   if (floorFrom !== null && floorTo !== null && floorFrom > floorTo) {
     throw new AnjiaError("INVALID_INPUT", "起始楼层不能大于结束楼层。", { field: "floorFrom" });
   }
@@ -1464,6 +1935,8 @@ async function analyzeThread({
   let effectiveFloorTo = floorTo === null ? maxFloor : Math.min(floorTo, maxFloor);
   let outOfRange = null;
   let floorClamped = null;
+  let pageLimitReached = false;
+  const scanNewestFirst = Boolean(recent) && !floorActive;
   if (floorActive && floorFrom !== null && floorFrom > maxFloor) {
     outOfRange = {
       floorFrom,
@@ -1472,6 +1945,15 @@ async function analyzeThread({
       maxFloorCount: maxFloor + 1,
       message: `起始楼层 ${floorFrom} 超出帖子范围（本帖楼层为 0–${maxFloor}，共 ${maxFloor + 1} 层）。`
     };
+  } else if (scanNewestFirst) {
+    const allPages = range(1, totalPages);
+    if (allPages.length > config.maxPages) {
+      pageLimitReached = true;
+      pagesToScan = allPages.slice(allPages.length - config.maxPages);
+    } else {
+      pagesToScan = allPages;
+    }
+    pagesToScan = pagesToScan.slice().reverse();
   } else {
     if (floorActive) {
       if (floorTo !== null && floorTo > maxFloor) {
@@ -1484,7 +1966,7 @@ async function analyzeThread({
       pagesToScan = range(1, totalPages);
     }
   }
-  if (pagesToScan.length > config.maxPages) {
+  if (!scanNewestFirst && pagesToScan.length > config.maxPages) {
     throw new AnjiaError(
       "MAX_PAGES",
       `本次范围需要读取 ${pagesToScan.length} 页，超过最大页数上限 ${config.maxPages}。请缩小楼层/时间范围，或在高级设置中提高“最大页数”。`,
@@ -1494,13 +1976,77 @@ async function analyzeThread({
   let pagesFetched = 1;
   const usedPages = [];
   let stoppedByTime = false;
-  const earlyStopOnTime = timeTo !== null && !floorActive;
+  const earlyStopOnTime = !recent && timeTo !== null && !floorActive;
+  const progressTotal = Math.max(1, pagesToScan.length);
   const acceptPageForTime = (page) => {
     if (!earlyStopOnTime) return true;
     const minTs = pageMinTimestamp(page);
     return !(minTs !== null && minTs > timeTo);
   };
-  if (!outOfRange && pagesToScan.length > 0) {
+  const acceptPageForRecent = (page) => {
+    const maxTs = pageMaxTimestamp(page);
+    return !(maxTs !== null && maxTs < timeFrom);
+  };
+  const validatePage = (page, pageNo) => {
+    if (!page || !page.thread || !Array.isArray(page.rows)) {
+      throw new AnjiaError("PARSE_ERROR", `第 ${pageNo} 页数据格式不正确。`, { page: pageNo });
+    }
+    if (page.thread.tid !== void 0 && Number(page.thread.tid) !== tid) {
+      throw new AnjiaError("PARSE_ERROR", `第 ${pageNo} 页返回了其他帖子的数据。`, { page: pageNo });
+    }
+  };
+  const fetchBatch = async (batch) => {
+    throwIfAborted(signal);
+    const child = new AbortController();
+    const onAbort = () => child.abort();
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await Promise.all(batch.map((p) => Promise.resolve().then(() => client.getPage(tid, p, { signal: child.signal }))));
+    } catch (error) {
+      child.abort();
+      if (signal && signal.aborted) throw new AnjiaError("ABORTED", "已取消本次统计。");
+      throw error;
+    } finally {
+      if (signal) signal.removeEventListener("abort", onAbort);
+    }
+  };
+  if (!outOfRange && pagesToScan.length > 0 && scanNewestFirst) {
+    const includesPage1 = pagesToScan.includes(1);
+    const queue = pagesToScan.filter((p) => p !== 1);
+    const batchSize = 2;
+    for (let i = 0; i < queue.length && !stoppedByTime; i += batchSize) {
+      const batch = queue.slice(i, i + batchSize);
+      const shownEnd = batch[batch.length - 1];
+      safeNotify(onProgress, {
+        phase: "fetch",
+        current: usedPages.length,
+        total: progressTotal,
+        message: `正在从最新楼层向前读取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ""} 页（已扫描 ${usedPages.length}/${progressTotal} 页）…`
+      });
+      const fetched = await fetchBatch(batch);
+      pagesFetched += fetched.length;
+      for (let k = 0; k < fetched.length; k += 1) {
+        const page = fetched[k];
+        validatePage(page, batch[k]);
+        if (!acceptPageForRecent(page)) {
+          stoppedByTime = true;
+          break;
+        }
+        usedPages.push({ ...page, requestedPage: batch[k] });
+      }
+      safeNotify(onProgress, {
+        phase: "fetch",
+        current: usedPages.length,
+        total: progressTotal,
+        message: stoppedByTime ? `已获取 ${pagesFetched} 页，已覆盖${recentLabel}范围，提前停止。` : `已获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ""} 页（已扫描 ${usedPages.length}/${progressTotal} 页）。`
+      });
+    }
+    if (!stoppedByTime && includesPage1) {
+      if (acceptPageForRecent(firstPage)) usedPages.push({ ...firstPage, requestedPage: 1 });
+      else stoppedByTime = true;
+    }
+    usedPages.sort((a, b) => a.requestedPage - b.requestedPage);
+  } else if (!outOfRange && pagesToScan.length > 0) {
     const includesPage1 = pagesToScan.includes(1);
     if (includesPage1) {
       if (acceptPageForTime(firstPage)) usedPages.push({ ...firstPage, requestedPage: 1 });
@@ -1509,37 +2055,19 @@ async function analyzeThread({
     const queue = pagesToScan.filter((p) => p !== 1);
     const batchSize = 2;
     for (let i = 0; i < queue.length && !stoppedByTime; i += batchSize) {
-      throwIfAborted(signal);
       const batch = queue.slice(i, i + batchSize);
       const shownEnd = batch[batch.length - 1];
       safeNotify(onProgress, {
         phase: "fetch",
         current: usedPages.length,
-        total: pagesToScan.length,
-        message: `正在获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ""} 页（已扫描 ${usedPages.length}/${pagesToScan.length} 页）…`
+        total: progressTotal,
+        message: `正在获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ""} 页（已扫描 ${usedPages.length}/${progressTotal} 页）…`
       });
-      const child = new AbortController();
-      const onAbort = () => child.abort();
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
-      let fetched;
-      try {
-        fetched = await Promise.all(batch.map((p) => Promise.resolve().then(() => client.getPage(tid, p, { signal: child.signal }))));
-      } catch (error) {
-        child.abort();
-        if (signal && signal.aborted) throw new AnjiaError("ABORTED", "已取消本次统计。");
-        throw error;
-      } finally {
-        if (signal) signal.removeEventListener("abort", onAbort);
-      }
+      const fetched = await fetchBatch(batch);
       pagesFetched += fetched.length;
       for (let k = 0; k < fetched.length; k += 1) {
         const page = fetched[k];
-        if (!page || !page.thread || !Array.isArray(page.rows)) {
-          throw new AnjiaError("PARSE_ERROR", `第 ${batch[k]} 页数据格式不正确。`, { page: batch[k] });
-        }
-        if (page.thread.tid !== void 0 && Number(page.thread.tid) !== tid) {
-          throw new AnjiaError("PARSE_ERROR", `第 ${batch[k]} 页返回了其他帖子的数据。`, { page: batch[k] });
-        }
+        validatePage(page, batch[k]);
         if (!acceptPageForTime(page)) {
           stoppedByTime = true;
           break;
@@ -1549,11 +2077,9 @@ async function analyzeThread({
       safeNotify(onProgress, {
         phase: "fetch",
         current: usedPages.length,
-        total: pagesToScan.length,
-        message: stoppedByTime ? `已获取 ${pagesFetched} 页，达到时间上限，提前停止。` : `已获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ""} 页（已扫描 ${usedPages.length}/${pagesToScan.length} 页）。`
+        total: progressTotal,
+        message: stoppedByTime ? `已获取 ${pagesFetched} 页，达到时间上限，提前停止。` : `已获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ""} 页（已扫描 ${usedPages.length}/${progressTotal} 页）。`
       });
-    }
-    if (!usedPages.length && !stoppedByTime) {
     }
   }
   throwIfAborted(signal);
@@ -1654,11 +2180,14 @@ async function analyzeThread({
     missingFloor: [],
     missingAuthor: [],
     resultHints: [],
+    unresolvedWeightVotes: [],
+    duplicateWeightVotes: [],
+    selfWeightVotes: [],
     outOfRange,
     floorClamped,
     notes: []
   };
-  const triggerOptions = { matchMode: config.matchMode, customPattern: config.customPattern };
+  const triggerOptions = { matchMode: config.matchMode, customPattern: config.customPattern, weighting: config.weighting };
   for (const record of missingFloorCandidates) {
     const cleaned = cleanUbbToText(record.rawContent);
     if (!cleaned) continue;
@@ -1698,6 +2227,9 @@ async function analyzeThread({
   const validSubmissions = [];
   const firstByDedupeKey = /* @__PURE__ */ new Map();
   const resultEvents = [];
+  const pendingWeightVotes = [];
+  const weightVotePostKeys = /* @__PURE__ */ new Set();
+  let skippedWeightVoteCount = 0;
   let processed = 0;
   function enrichEvent(event, record, author) {
     return {
@@ -1810,9 +2342,43 @@ async function analyzeThread({
       }
     }
     if (settlementPost || !cleaned) continue;
+    let bodyText = cleaned;
+    if (cleaned.includes("加权")) {
+      const voteInfo = extractWeightVoteLines(cleaned);
+      if (voteInfo.votes.length) {
+        if (config.weighting) {
+          const quote = extractQuoteInfo(record.rawContent);
+          const postKey = record.pid !== null ? `pid:${record.pid}` : `slot:${record.page}:${record.rowIndex}`;
+          for (const vote of voteInfo.votes) {
+            pendingWeightVotes.push({
+              floor: record.lou,
+              pid: record.pid,
+              page: record.page,
+              postTs: record.postTs,
+              timeText: record.timeText,
+              participantKey: author.participantKey,
+              participantName: author.name,
+              uid: author.uid,
+              isHost: author.isHost,
+              nameUnresolved: author.nameUnresolved,
+              targetText: vote.targetText,
+              weight: vote.weight,
+              rawLine: vote.raw,
+              quote,
+              postKey
+            });
+            weightVotePostKeys.add(postKey);
+          }
+        } else {
+          skippedWeightVoteCount += voteInfo.votes.length;
+        }
+        bodyText = voteInfo.remainingText;
+      }
+    }
+    if (!bodyText) continue;
     let extracted;
     try {
-      extracted = extractAnjiaFromText(cleaned, triggerOptions);
+      extracted = extractAnjiaFromText(bodyText, triggerOptions);
     } catch (error) {
       throw toAnjiaError(error);
     }
@@ -1850,6 +2416,9 @@ async function analyzeThread({
         content: item.content,
         label: item.label,
         itemKey: item.key,
+        weight: item.weight,
+        weightMarkers: item.weightMarkers || [],
+        weightSource: item.weightSource || "",
         order: record.order * 1e3 + validSubmissions.length
       };
       const dedupeKey = `${author.participantKey}\0${item.key}`;
@@ -1891,9 +2460,15 @@ async function analyzeThread({
         label: entry.label,
         content: entry.content,
         count: 0,
+        baseWeight: 0,
+        weightBonus: 0,
+        weight: 0,
+        weightShare: 0,
+        weightShareText: "0.0%",
         firstFloor: entry.floor,
         firstPostTs: entry.postTs,
         submissions: [],
+        weightVotes: [],
         won: false,
         winnerFloors: []
       };
@@ -1909,7 +2484,10 @@ async function analyzeThread({
       participantKey: entry.participantKey,
       participantName: entry.participantName,
       uid: entry.uid,
-      isHost: entry.isHost
+      isHost: entry.isHost,
+      weight: entry.weight ?? 1,
+      weightMarkers: entry.weightMarkers || [],
+      weightSource: entry.weightSource || ""
     });
     if (compareNullableNumber(entry.floor, item.firstFloor, false) < 0 || item.firstFloor === null) {
       item.firstFloor = entry.floor;
@@ -1917,9 +2495,158 @@ async function analyzeThread({
     }
   }
   const items = Array.from(itemMap.values());
-  items.sort((a, b) => b.count - a.count || compareNullableNumber(a.firstFloor, b.firstFloor) || a.label.localeCompare(b.label, "zh-Hans-CN"));
+  const validByPid = /* @__PURE__ */ new Map();
+  for (const entry of validSubmissions) {
+    if (entry.pid === null) continue;
+    if (!validByPid.has(entry.pid)) validByPid.set(entry.pid, []);
+    validByPid.get(entry.pid).push(entry);
+  }
+  const uniqueEntities = (list) => {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    for (const e of list) {
+      if (!seen.has(e.itemKey)) {
+        seen.add(e.itemKey);
+        out.push(e);
+      }
+    }
+    return out;
+  };
+  const findByText = (text, pool) => {
+    const norm = normalizeContentKey(text);
+    if (!norm) return [];
+    const exact = pool.filter((e) => e.itemKey === norm || normalizeContentKey(e.label) === norm);
+    if (exact.length) return uniqueEntities(exact);
+    return uniqueEntities(pool.filter((e) => textsMatch(text, e.label) || textsMatch(text, e.content)));
+  };
+  const appliedWeightVotes = [];
+  const duplicateWeightVotes = [];
+  const unresolvedWeightVotes = [];
+  const voteFirstSeen = /* @__PURE__ */ new Map();
+  for (const vote of pendingWeightVotes) {
+    const quoted = vote.quote && vote.quote.pid ? validByPid.get(vote.quote.pid) || [] : [];
+    const targetText = vote.targetText;
+    let matches = [];
+    let unresolvedReason = null;
+    if (targetText) {
+      if (quoted.length) {
+        matches = findByText(targetText, quoted);
+        if (!matches.length) unresolvedReason = `引用回复中没有找到与“${targetText}”匹配的安价`;
+      } else {
+        matches = findByText(targetText, validSubmissions);
+        if (!matches.length) {
+          unresolvedReason = vote.quote && vote.quote.pid ? `引用的回复不在本次统计范围内或不是安价楼，且未找到与“${targetText}”匹配的安价项目` : `未找到与“${targetText}”匹配的安价项目`;
+        }
+      }
+    } else if (quoted.length) {
+      matches = uniqueEntities(quoted);
+    } else if (vote.quote && vote.quote.pid) {
+      unresolvedReason = "引用的回复不在本次统计范围内、已缺失或不是安价楼，无法定位加权对象";
+    } else {
+      unresolvedReason = "未指明加权对象（需要引用原安价楼，或写明“加权：选项名”）";
+    }
+    if (!unresolvedReason && !matches.length) unresolvedReason = "未找到可加权的安价项目";
+    if (!unresolvedReason && matches.length > 1) {
+      const labels = matches.slice(0, 4).map((e) => e.label).join("、");
+      unresolvedReason = `匹配到多个安价项目（${labels}），无法唯一确定加权对象`;
+    }
+    if (unresolvedReason) {
+      unresolvedWeightVotes.push({
+        floor: vote.floor,
+        pid: vote.pid,
+        page: vote.page,
+        postTs: vote.postTs,
+        timeText: vote.timeText,
+        participantName: vote.participantName,
+        uid: vote.uid,
+        targetText: targetText || "",
+        weight: vote.weight,
+        quotePid: vote.quote?.pid ?? null,
+        rawLine: vote.rawLine,
+        reason: unresolvedReason
+      });
+      continue;
+    }
+    const targetItem = itemMap.get(matches[0].itemKey);
+    if (!targetItem) continue;
+    const selfWeight = targetItem.submissions.some((s) => s.participantKey === vote.participantKey);
+    const dedupeKey = `${vote.participantKey}\0${targetItem.key}`;
+    const first = voteFirstSeen.get(dedupeKey);
+    if (first) {
+      duplicateWeightVotes.push({
+        floor: vote.floor,
+        pid: vote.pid,
+        page: vote.page,
+        postTs: vote.postTs,
+        timeText: vote.timeText,
+        participantKey: vote.participantKey,
+        participantName: vote.participantName,
+        uid: vote.uid,
+        itemKey: targetItem.key,
+        itemLabel: targetItem.label,
+        weight: vote.weight,
+        duplicateOfFloor: first.floor,
+        duplicateOfPid: first.pid,
+        duplicateOfTimeText: first.timeText,
+        dropped: config.dedupe,
+        selfWeight
+      });
+      if (config.dedupe) continue;
+    } else {
+      voteFirstSeen.set(dedupeKey, vote);
+    }
+    const record = {
+      floor: vote.floor,
+      pid: vote.pid,
+      page: vote.page,
+      postTs: vote.postTs,
+      timeText: vote.timeText,
+      participantKey: vote.participantKey,
+      participantName: vote.participantName,
+      uid: vote.uid,
+      isHost: vote.isHost,
+      nameUnresolved: vote.nameUnresolved,
+      weight: vote.weight,
+      targetText: targetText || "",
+      rawLine: vote.rawLine,
+      quotePid: vote.quote?.pid ?? null,
+      selfWeight,
+      isDuplicate: Boolean(first),
+      duplicateOfFloor: first?.floor ?? null
+    };
+    targetItem.weightVotes.push(record);
+    targetItem.weightBonus = roundWeight(targetItem.weightBonus + vote.weight);
+    appliedWeightVotes.push({ ...record, itemKey: targetItem.key, itemLabel: targetItem.label });
+    if (selfWeight) {
+      anomalies.selfWeightVotes.push({
+        floor: vote.floor,
+        pid: vote.pid,
+        page: vote.page,
+        postTs: vote.postTs,
+        timeText: vote.timeText,
+        participantName: vote.participantName,
+        uid: vote.uid,
+        weight: vote.weight,
+        itemKey: targetItem.key,
+        itemLabel: targetItem.label,
+        targetFloor: targetItem.submissions[0]?.floor ?? null,
+        dropped: Boolean(first && config.dedupe),
+        rawLine: vote.rawLine
+      });
+    }
+  }
+  anomalies.unresolvedWeightVotes = unresolvedWeightVotes;
+  anomalies.duplicateWeightVotes = duplicateWeightVotes;
+  for (const item of items) {
+    item.baseWeight = roundWeight(item.submissions.reduce((sum, s) => sum + (s.weight ?? 1), 0));
+    item.weight = roundWeight(item.baseWeight + item.weightBonus);
+  }
+  const totalWeight = roundWeight(items.reduce((sum, item) => sum + item.weight, 0));
+  items.sort((a, b) => b.weight - a.weight || b.count - a.count || compareNullableNumber(a.firstFloor, b.firstFloor) || a.label.localeCompare(b.label, "zh-Hans-CN"));
   items.forEach((item, idx) => {
     item.index = idx + 1;
+    item.weightShare = totalWeight > 0 ? item.weight / totalWeight : 0;
+    item.weightShareText = formatPercent(item.weight, totalWeight);
   });
   const itemByKey = new Map(items.map((item) => [item.key, item]));
   for (const event of resultEvents) {
@@ -1930,10 +2657,15 @@ async function analyzeThread({
         itemLabel: item.label,
         itemContent: item.content,
         count: item.count,
+        weight: item.weight,
+        baseWeight: item.baseWeight,
+        weightBonus: item.weightBonus,
+        weightVotes: item.weightVotes.length,
         submissions: item.submissions.map((s) => ({
           floor: s.floor,
           participantName: s.participantName,
-          uid: s.uid
+          uid: s.uid,
+          weight: s.weight ?? 1
         }))
       }));
       winner.matched = matches.length > 0;
@@ -1965,7 +2697,9 @@ async function analyzeThread({
         items: [],
         duplicateCount: 0,
         duplicateDroppedCount: 0,
-        invalidCount: 0
+        invalidCount: 0,
+        weightGivenCount: 0,
+        weightGivenTotal: 0
       };
       participantMap.set(entry.participantKey, p);
     }
@@ -1994,7 +2728,9 @@ async function analyzeThread({
       page: entry.page,
       postTs: entry.postTs,
       timeText: entry.timeText,
-      won: Boolean(item && item.won)
+      won: Boolean(item && item.won),
+      weight: entry.weight ?? 1,
+      itemWeight: item ? item.weight : entry.weight ?? 1
     });
   }
   for (const dup of anomalies.duplicateSubmissions) {
@@ -2016,6 +2752,55 @@ async function analyzeThread({
     p.shareText = formatPercent(p.count, validSubmissions.length);
     p.items.sort((a, b) => compareNullableNumber(a.floor, b.floor));
   });
+  const weightGivenByParticipant = /* @__PURE__ */ new Map();
+  const weightVoterMap = /* @__PURE__ */ new Map();
+  const weightVoters = [];
+  for (const item of items) {
+    for (const vote of item.weightVotes) {
+      const given = weightGivenByParticipant.get(vote.participantKey) || { count: 0, total: 0 };
+      given.count += 1;
+      given.total = roundWeight(given.total + vote.weight);
+      weightGivenByParticipant.set(vote.participantKey, given);
+      let voter = weightVoterMap.get(vote.participantKey);
+      if (!voter) {
+        voter = {
+          participantKey: vote.participantKey,
+          uid: vote.uid,
+          name: vote.participantName,
+          isHost: vote.isHost,
+          isSubmitter: participantMap.has(vote.participantKey),
+          count: 0,
+          weightTotal: 0,
+          votes: []
+        };
+        weightVoterMap.set(vote.participantKey, voter);
+        weightVoters.push(voter);
+      }
+      voter.count += 1;
+      voter.weightTotal = roundWeight(voter.weightTotal + vote.weight);
+      voter.votes.push({
+        floor: vote.floor,
+        pid: vote.pid,
+        page: vote.page,
+        timeText: vote.timeText,
+        weight: vote.weight,
+        itemKey: item.key,
+        itemIndex: item.index,
+        itemLabel: item.label,
+        selfWeight: vote.selfWeight,
+        isDuplicate: vote.isDuplicate,
+        duplicateOfFloor: vote.duplicateOfFloor
+      });
+    }
+  }
+  for (const p of participants) {
+    const given = weightGivenByParticipant.get(p.key);
+    if (given) {
+      p.weightGivenCount = given.count;
+      p.weightGivenTotal = given.total;
+    }
+  }
+  weightVoters.sort((a, b) => b.weightTotal - a.weightTotal || b.count - a.count || a.name.localeCompare(b.name, "zh-Hans-CN"));
   const submissions = validSubmissions.slice().sort((a, b) => compareNullableNumber(a.floor, b.floor) || a.page - b.page || a.order - b.order).map((entry) => {
     const item = itemByKey.get(entry.itemKey);
     return {
@@ -2034,9 +2819,23 @@ async function analyzeThread({
       itemIndex: item ? item.index : null,
       won: Boolean(item && item.won),
       isDuplicate: entry.isDuplicate,
-      duplicateOfFloor: entry.duplicateOfFloor
+      duplicateOfFloor: entry.duplicateOfFloor,
+      weight: entry.weight ?? 1,
+      weightSource: entry.weightSource || "",
+      weightMarkers: entry.weightMarkers || [],
+      itemWeight: item ? item.weight : entry.weight ?? 1,
+      itemBaseWeight: item ? item.baseWeight : entry.weight ?? 1,
+      itemWeightBonus: item ? item.weightBonus : 0,
+      itemWeightVotes: item ? item.weightVotes.map((v) => ({
+        floor: v.floor,
+        pid: v.pid,
+        participantName: v.participantName,
+        weight: v.weight,
+        selfWeight: v.selfWeight
+      })) : []
     };
   });
+  const slotList = buildSlotList({ items, submissions });
   const unresolvedParticipantCount = participants.filter((p) => p.nameUnresolved).length;
   if (unresolvedParticipantCount > 0) {
     anomalies.notes.push(`接口未返回 ${unresolvedParticipantCount} 位参与者的用户名（访客模式或对方隐私设置），这些参与者以 UID 显示；登录 NGA 后重新统计通常可显示用户名。`);
@@ -2045,9 +2844,12 @@ async function analyzeThread({
     anomalies.notes.push("未能识别楼主 UID，本次没有识别结果楼。请在高级设置中填写楼主 UID，或将“结果识别范围”改为“所有回复”。");
   }
   if (stoppedByTime) {
-    anomalies.notes.push(`触发时间上限提前停止：只扫描了前 ${usedPages.length} 页，后续页面未读取。`);
+    anomalies.notes.push(scanNewestFirst ? `已按${recentLabel}从最新楼层向前扫描：覆盖到范围起点后提前停止，更早的页面未读取（共扫描 ${usedPages.length} 页）。` : `触发时间上限提前停止：只扫描了前 ${usedPages.length} 页，后续页面未读取。`);
   } else if (!outOfRange && pagesToScan.length > 0 && usedPages.length === 0) {
-    anomalies.notes.push("按时间范围过滤后没有需要扫描的页面。");
+    anomalies.notes.push(scanNewestFirst ? `${recentLabel}内没有需要扫描的页面。` : "按时间范围过滤后没有需要扫描的页面。");
+  }
+  if (pageLimitReached && !stoppedByTime && scanNewestFirst) {
+    anomalies.notes.push(`已达到最大页数上限 ${config.maxPages}，只读取了最新的 ${config.maxPages} 页，更早的页面未读取；如需覆盖完整${recentLabel}范围，请提高“最大页数”或缩小近期范围。`);
   }
   if (floorClamped) {
     anomalies.notes.push(`结束楼层 ${floorClamped.requestedTo} 超出帖子范围，已自动截断为 ${floorClamped.appliedTo}。`);
@@ -2056,6 +2858,12 @@ async function analyzeThread({
   }
   if (outOfRange) {
     anomalies.notes.push(outOfRange.message);
+  }
+  if (config.weighting && anomalies.selfWeightVotes.length > 0) {
+    anomalies.notes.push(`有 ${anomalies.selfWeightVotes.length} 条加权票的投票者同时也是被加权项目的提交者（自加权），已照常计入权重；若原帖规则禁止自加权，请人工核对。`);
+  }
+  if (!config.weighting && skippedWeightVoteCount > 0) {
+    anomalies.notes.push(`已关闭加权解析：忽略了 ${skippedWeightVoteCount} 条“加权”楼，且未解析“权重”标注。`);
   }
   let actualFrom = null;
   let actualTo = null;
@@ -2068,6 +2876,11 @@ async function analyzeThread({
   const unresolvedResultCount = resultEvents.filter((e) => e.status === "unresolved").length;
   const allWinners = resultEvents.flatMap((e) => e.winners || []);
   const matchedWinnerCount = allWinners.filter((w) => w.matched).length;
+  const weightedSubmissionCount = validSubmissions.filter((s) => (s.weight ?? 1) !== 1).length;
+  const baseWeightExtra = roundWeight(validSubmissions.reduce((sum, s) => sum + ((s.weight ?? 1) - 1), 0));
+  const weightBonusTotal = roundWeight(appliedWeightVotes.reduce((sum, v) => sum + v.weight, 0));
+  const weightVotesDropped = duplicateWeightVotes.filter((d) => d.dropped).length;
+  const weightingActive = Boolean(config.weighting && (weightedSubmissionCount > 0 || pendingWeightVotes.length > 0));
   const stats = {
     pagesFetched,
     pagesScanned: usedPages.length,
@@ -2087,6 +2900,20 @@ async function analyzeThread({
     unresolvedResultCount,
     winnerCount: allWinners.length,
     matchedWinnerCount,
+    weightingEnabled: config.weighting,
+    weightingActive,
+    weightedSubmissionCount,
+    baseWeightExtra,
+    weightVotePostCount: weightVotePostKeys.size,
+    weightVoteCount: pendingWeightVotes.length,
+    weightVotesApplied: appliedWeightVotes.length,
+    weightVotesDropped,
+    weightVotesUnresolved: unresolvedWeightVotes.length,
+    weightBonusTotal,
+    weightTotal: totalWeight,
+    weightVoterCount: weightVoters.length,
+    selfWeightVoteCount: anomalies.selfWeightVotes.length,
+    skippedWeightVoteCount,
     skipped
   };
   const scope = describeQueryScope(normalizedQuery);
@@ -2102,6 +2929,7 @@ async function analyzeThread({
         floorTo,
         timeFrom,
         timeTo,
+        recent,
         scope
       },
       thread: {
@@ -2123,6 +2951,7 @@ async function analyzeThread({
         hostUidsResolved: hostUids,
         resultAuthors: config.resultAuthors,
         dedupe: config.dedupe,
+        weighting: config.weighting,
         matchMode: config.matchMode,
         customPattern: config.matchMode === "custom" ? config.customPattern : "",
         maxPages: config.maxPages,
@@ -2133,6 +2962,8 @@ async function analyzeThread({
         pagesScanned: usedPages.length,
         pagesUsed: usedPages.map((p) => p.requestedPage),
         stoppedByTime,
+        direction: scanNewestFirst ? "newest-first" : "oldest-first",
+        pageLimitReached: Boolean(pageLimitReached && !stoppedByTime && scanNewestFirst),
         totalPages,
         maxPages: config.maxPages
       },
@@ -2145,12 +2976,14 @@ async function analyzeThread({
     },
     stats,
     participants,
+    weightVoters,
     items,
     results: resultEvents.map((event, idx) => ({
       id: `result-${idx + 1}`,
       ...event
     })),
     submissions,
+    slotList,
     anomalies
   };
   safeNotify(onProgress, {
@@ -2164,6 +2997,7 @@ async function analyzeThread({
 
 // src/core/report.js
 init_time();
+init_weights();
 function escapeHtml(text) {
   return String(text ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -2214,6 +3048,12 @@ function renderMarkdown(report) {
   lines.push(`- **实际扫描**：${totalPagesText}`);
   lines.push(`- **实际回复时间**：${meta.timeRangeActual.fromText === "—" ? "无有效时间" : `${meta.timeRangeActual.fromText} 至 ${meta.timeRangeActual.toText}`}`);
   lines.push(`- **结果概览**：有效安价 **${stats.validSubmissions}** 条，参与者 **${stats.participantCount}** 人，安价项目 **${stats.itemCount}** 个；结果记录 **${stats.resultEventCount}** 条（已明确中选 ${stats.resolvedResultCount} 条，仅候选池 ${stats.unresolvedResultCount} 条；中选文本命中安价项目 ${stats.matchedWinnerCount}/${stats.winnerCount} 条）`);
+  const weightActive = Boolean(stats.weightingActive || stats.weightVoteCount > 0);
+  if (weightActive) {
+    lines.push(`- **加权统计**：带权重标注的安价 **${stats.weightedSubmissionCount}** 条（基础权重额外 +${formatWeight(stats.baseWeightExtra)}）；加权票 **${stats.weightVoteCount}** 条（来自 ${stats.weightVotePostCount} 楼，已计入 ${stats.weightVotesApplied} 条，增加权重 +${formatWeight(stats.weightBonusTotal)}；重复去重 ${stats.weightVotesDropped} 条，未解析 ${stats.weightVotesUnresolved} 条）；全部项目总权重 **${formatWeight(stats.weightTotal)}**`);
+  } else if (stats.weightingEnabled === false && stats.skippedWeightVoteCount > 0) {
+    lines.push(`- **加权解析**：已关闭（忽略 ${stats.skippedWeightVoteCount} 条“加权”楼，未解析“权重”标注）`);
+  }
   lines.push(`- **生成时间**：${formatNgaTime(Math.floor(Date.parse(meta.generatedAt) / 1e3), { withSeconds: true })}（${meta.generator}）`, "");
   if (anomalies.outOfRange) {
     lines.push(`> **范围提示**：${mdInline(anomalies.outOfRange.message)}`, "");
@@ -2224,6 +3064,22 @@ function renderMarkdown(report) {
   if (stats.pagesScanned === 0) {
     lines.push("> **提示**：本次没有扫描任何回复。" + (anomalies.notes.length ? ` ${anomalies.notes.map(mdInline).join(" ")}` : ""), "");
   }
+  const slotList = report.slotList || { total: 0, entries: [], truncated: false, roundedFractionalWeights: false };
+  lines.push("## 安价列表（按时间顺序，可直接复制）", "");
+  if (slotList.total > 0) {
+    lines.push("```text");
+    lines.push(renderSlotList(slotList));
+    lines.push("```", "");
+    const listNotes = ["每行“序号+安价项目名”，按楼层/发帖时间顺序排列。"];
+    if (slotList.total > report.stats.validSubmissions) {
+      listNotes.push("已按权重展开：带权重标注的安价与“加权”票会在各自楼层位置占用额外名额。");
+    }
+    if (slotList.roundedFractionalWeights) listNotes.push("小数权重按四舍五入展开为整数名额（最少 1 个）。");
+    if (slotList.truncated) listNotes.push(`列表过长，仅保留前 ${slotList.total} 项（共 ${slotList.totalBeforeTruncation} 项）。`);
+    lines.push(`> ${listNotes.join("")}`, "");
+  } else {
+    lines.push("未识别到有效安价，暂无编号列表。", "");
+  }
   lines.push("## 一、参与者汇总", "");
   if (participants.length) {
     lines.push("| 排名 | 参与者 | 安价次数 | 占比 | 安价项目（楼层） |");
@@ -2233,24 +3089,58 @@ function renderMarkdown(report) {
       if (p.isHost) tags.push("楼主");
       if (p.nameUnresolved) tags.push("用户名未返回");
       const name = `${participantLabel(p)}${tags.length ? `（${tags.join("、")}）` : ""}`;
-      const list = p.items.map((it) => `${mdCell(it.label)}（${floorLabel(it.floor)}${it.won ? "，中选" : ""}）`).join("；");
+      const list = p.items.map((it) => `${mdCell(it.label)}（${floorLabel(it.floor)}${it.weight && it.weight !== 1 ? `，权重×${formatWeight(it.weight)}` : ""}${it.won ? "，中选" : ""}）`).join("；");
       lines.push(`| ${p.rank} | ${mdCell(name)} | ${p.count} | ${p.shareText} | ${list || "—"} |`);
     }
     lines.push("");
+    if (Array.isArray(report.weightVoters) && report.weightVoters.length) {
+      lines.push(`### 加权投票者（${report.weightVoters.length} 人）`, "");
+      lines.push("| 投票者 | 已提交安价 | 加权次数 | 加权合计 | 加权记录 |");
+      lines.push("| --- | --- | ---: | ---: | --- |");
+      for (const voter of report.weightVoters) {
+        const records = voter.votes.map((v) => `#${v.itemIndex}「${mdCell(v.itemLabel)}」（${floorLabel(v.floor)}，+${formatWeight(v.weight)}${v.selfWeight ? "，自加权" : ""}${v.isDuplicate ? "，重复保留" : ""}）`).join("；");
+        lines.push(`| ${mdCell(voter.name)}${voter.uid !== null && voter.name !== `UID:${voter.uid}` ? `（UID:${voter.uid}）` : ""} | ${voter.isSubmitter ? "是" : "否（仅加权）"} | ${voter.count} | +${formatWeight(voter.weightTotal)} | ${records} |`);
+      }
+      lines.push("");
+    }
   } else {
     lines.push("未识别到有效安价，暂无参与者数据。", "");
   }
   lines.push("## 二、安价项目与次数", "");
   if (items.length) {
-    lines.push("| 序号 | 安价项目 | 次数 | 参与者（楼层） | 结果 |");
-    lines.push("| ---: | --- | ---: | --- | --- |");
+    if (weightActive) {
+      lines.push("| 序号 | 安价项目 | 次数 | 总权重 | 权重构成 | 参与者（楼层） | 结果 |");
+      lines.push("| ---: | --- | ---: | ---: | --- | --- | --- |");
+    } else {
+      lines.push("| 序号 | 安价项目 | 次数 | 参与者（楼层） | 结果 |");
+      lines.push("| ---: | --- | ---: | --- | --- |");
+    }
     for (const item of items) {
-      const who = item.submissions.map((s) => `${mdCell(s.participantName)}（${floorLabel(s.floor)}）`).join("；");
+      const who = item.submissions.map((s) => `${mdCell(s.participantName)}（${floorLabel(s.floor)}${s.weight !== void 0 && s.weight !== 1 ? `，权重×${formatWeight(s.weight)}` : ""}）`).join("；");
       const resultText = item.won ? `中选（${(item.winnerFloors || []).map((f) => floorLabel(f)).join("、")}）` : "—";
-      lines.push(`| ${item.index} | ${mdCell(item.label)} | ${item.count} | ${who} | ${resultText} |`);
+      if (weightActive) {
+        const baseText = `基础 ${formatWeight(item.baseWeight)}`;
+        const bonusText = item.weightBonus ? ` + 加权 +${formatWeight(item.weightBonus)}（${item.weightVotes.length} 票）` : "";
+        lines.push(`| ${item.index} | ${mdCell(item.label)} | ${item.count} | ${formatWeight(item.weight)}（${item.weightShareText}） | ${baseText}${bonusText} | ${who} | ${resultText} |`);
+      } else {
+        lines.push(`| ${item.index} | ${mdCell(item.label)} | ${item.count} | ${who} | ${resultText} |`);
+      }
     }
     lines.push("");
     lines.push("> 项目名取每条安价的首行精要；完整原文见“五、安价明细”。不同参与者提交相同内容会合并为同一项目并累计次数。", "");
+    if (weightActive) {
+      lines.push("> 加权口径：总权重 = 各条安价的基础权重之和 + 已计入的加权票。基础权重默认为 1；“（权重N）/权重×N/权重：N/N倍权重”把基础权重设为 N，“权重+1/（加权）/加权+N”在基础权重上追加；“加权”票默认 +1（“加权+N”为 +N）。项目按总权重排序，其次按安价次数。", "");
+      const votedItems = items.filter((item) => item.weightVotes && item.weightVotes.length);
+      if (votedItems.length) {
+        lines.push("### 加权记录（按项目）", "");
+        for (const item of votedItems) {
+          lines.push(`- **#${item.index} ${mdInline(item.label)}**：总权重 ${formatWeight(item.weight)} = 基础 ${formatWeight(item.baseWeight)} + 加权 ${formatWeight(item.weightBonus)}`);
+          const votes = item.weightVotes.map((v) => `${floorLabel(v.floor)} · ${mdInline(v.participantName)} +${formatWeight(v.weight)}${v.selfWeight ? "（自加权）" : ""}${v.isDuplicate ? "（重复保留）" : ""}`).join("；");
+          lines.push(`  - ${votes}`);
+        }
+        lines.push("");
+      }
+    }
   } else {
     lines.push("未识别到有效安价项目。", "");
   }
@@ -2269,7 +3159,7 @@ function renderMarkdown(report) {
       if (event.winners && event.winners.length) {
         for (const winner of event.winners) {
           if (winner.matches && winner.matches.length) {
-            const matched = winner.matches.map((m) => `「${mdInline(m.itemLabel)}」（项目 #${m.itemIndex}，${m.count} 次；提交者：${m.submissions.map((s) => `${mdInline(s.participantName)} ${floorLabel(s.floor)}`).join("、")}）`).join("；");
+            const matched = winner.matches.map((m) => `「${mdInline(m.itemLabel)}」（项目 #${m.itemIndex}，${m.count} 次${stats.weightingActive && m.weight !== void 0 ? `，总权重 ${formatWeight(m.weight)}` : ""}；提交者：${m.submissions.map((s) => `${mdInline(s.participantName)} ${floorLabel(s.floor)}${s.weight !== void 0 && s.weight !== 1 ? `（权重×${formatWeight(s.weight)}）` : ""}`).join("、")}）`).join("；");
             lines.push(`- **中选**：${mdInline(winner.raw)} → 对应安价项目：${matched}`);
           } else {
             lines.push(`- **中选**：${mdInline(winner.raw)} → 未在本次统计范围内匹配到对应安价项目`);
@@ -2310,6 +3200,31 @@ function renderMarkdown(report) {
     lines.push(`### 无效或占位安价（${anomalies.invalidSubmissions.length} 条，不计入统计）`, "");
     for (const inv of anomalies.invalidSubmissions) {
       lines.push(`- ${floorLabel(inv.floor)} · ${mdInline(inv.participantName)}：${mdInline(inv.reason)}${inv.content ? `（内容：“${mdInline(inv.content)}”）` : ""}`);
+    }
+    lines.push("");
+  }
+  if (anomalies.duplicateWeightVotes && anomalies.duplicateWeightVotes.length) {
+    anomalyLines += 1;
+    lines.push(`### 重复加权票（${anomalies.duplicateWeightVotes.length} 条，已去重 ${stats.weightVotesDropped} 条）`, "");
+    for (const dup of anomalies.duplicateWeightVotes) {
+      lines.push(`- ${floorLabel(dup.floor)} · ${mdInline(dup.participantName)}：为项目「${mdInline(dup.itemLabel)}」加权 +${formatWeight(dup.weight)}，与 ${floorLabel(dup.duplicateOfFloor)} 的加权票重复（${dup.dropped ? "已去重，不重复计权" : "去重已关闭，保留并计权"}）。`);
+    }
+    lines.push("");
+  }
+  if (anomalies.unresolvedWeightVotes && anomalies.unresolvedWeightVotes.length) {
+    anomalyLines += 1;
+    lines.push(`### 未解析的加权票（${anomalies.unresolvedWeightVotes.length} 条，未计入权重）`, "");
+    for (const vote of anomalies.unresolvedWeightVotes) {
+      const target = vote.targetText ? `目标“${mdInline(vote.targetText)}”` : "未写明对象";
+      lines.push(`- ${floorLabel(vote.floor)} · ${mdInline(vote.participantName)}（${vote.timeText}）：${target} +${formatWeight(vote.weight)} — ${mdInline(vote.reason)}。`);
+    }
+    lines.push("");
+  }
+  if (anomalies.selfWeightVotes && anomalies.selfWeightVotes.length) {
+    anomalyLines += 1;
+    lines.push(`### 自加权提示（${anomalies.selfWeightVotes.length} 条，已计入权重）`, "");
+    for (const vote of anomalies.selfWeightVotes) {
+      lines.push(`- ${floorLabel(vote.floor)} · ${mdInline(vote.participantName)}：给自己的项目「${mdInline(vote.itemLabel)}」（${vote.targetFloor !== null && vote.targetFloor !== void 0 ? floorLabel(vote.targetFloor) : "楼层未知"}）加权 +${formatWeight(vote.weight)}${vote.dropped ? "（重复票已去重）" : ""}；若原帖规则禁止自加权，请人工扣除。`);
     }
     lines.push("");
   }
@@ -2368,6 +3283,7 @@ function renderMarkdown(report) {
       const tags = [];
       if (s.isHost) tags.push("楼主");
       if (s.won) tags.push("中选");
+      if (s.weight !== void 0 && s.weight !== 1) tags.push(`基础权重×${formatWeight(s.weight)}`);
       if (s.isDuplicate) tags.push(`重复保留，与 ${floorLabel(s.duplicateOfFloor)} 重复`);
       const link = buildFloorUrl(report, s);
       const floorText = s.floor === null ? "楼层未知" : `[${floorLabel(s.floor)}](${link})`;
@@ -2389,14 +3305,18 @@ function csvCell(value) {
   return text;
 }
 function renderCsv(report) {
-  const { submissions, items } = report;
+  const { submissions, items, stats } = report;
   const itemCount = new Map(items.map((item) => [item.index, item.count]));
+  const itemByIndex = new Map(items.map((item) => [item.index, item]));
+  const weighted = Boolean(stats && (stats.weightingActive || stats.weightVoteCount > 0));
   const header = ["楼层", "发帖时间", "参与者", "UID", "是否楼主", "安价项目", "安价内容", "项目出现次数", "是否中选", "是否重复保留", "备注", "PID", "页码", "链接"];
+  if (weighted) header.push("基础权重", "项目总权重", "加权说明");
   const rows = submissions.map((s) => {
     const notes = [];
     if (s.timeMissing) notes.push("发帖时间缺失");
     if (s.isDuplicate) notes.push(`重复保留，与第 ${s.duplicateOfFloor} 楼重复`);
-    return [
+    if (s.weight !== void 0 && s.weight !== 1) notes.push(`基础权重×${formatWeight(s.weight)}${s.weightSource ? `，标注：${s.weightSource}` : ""}`);
+    const row = [
       s.floor ?? "",
       s.timeText,
       s.participantName,
@@ -2412,6 +3332,13 @@ function renderCsv(report) {
       s.page,
       buildFloorUrl(report, s)
     ];
+    if (weighted) {
+      const item = s.itemIndex ? itemByIndex.get(s.itemIndex) : null;
+      const itemWeight = item ? item.weight : s.itemWeight ?? s.weight ?? 1;
+      const votesText = item && item.weightVotes && item.weightVotes.length ? item.weightVotes.map((v) => `${v.participantName}（第${v.floor ?? "?"}楼）+${formatWeight(v.weight)}${v.selfWeight ? " 自加权" : ""}${v.isDuplicate ? " 重复保留" : ""}`).join("；") : "";
+      row.push(formatWeight(s.weight ?? 1), formatWeight(itemWeight), votesText);
+    }
+    return row;
   });
   const lines = [header, ...rows].map((row) => row.map(csvCell).join(","));
   return `\uFEFF${lines.join("\r\n")}\r
@@ -2632,6 +3559,8 @@ var HELP_TEXT = `NGA 安价统计 v${VERSION} — 按楼层/时间筛选并汇�
       --floor-to <N>          结束楼层（含）
       --from <时间>           起始时间（北京时间，YYYY-MM-DD 或 "YYYY-MM-DD HH:mm"）
       --to <时间>             结束时间（北京时间；只精确到分钟时包含该分钟最后一秒）
+      --recent-days <N>       统计近 N 天（自运行时刻向前滚动计算；与手动时间范围二选一）
+      --recent-hours <N>      统计近 N 小时（自运行时刻向前滚动计算；与手动时间范围二选一）
 
 识别与统计：
       --host-uid <UID,...>    楼主/结果发布者 UID，多个用逗号分隔（默认自动取帖子作者）
@@ -2640,6 +3569,7 @@ var HELP_TEXT = `NGA 安价统计 v${VERSION} — 按楼层/时间筛选并汇�
       --custom-regex <正则>   custom 模式使用的正则（第一个捕获组为内容）
       --exclude-op            不统计主楼（第 0 楼）发布的安价
       --no-dedupe             关闭“同一参与者相同内容”去重（重复项仍会列在异常中）
+      --no-weighting          关闭加权解析（不解析“权重2/权重+1”标注，也不计入“加权”票）
 
 网络与限制：
       --max-pages <N>         最大读取页数（默认 ${DEFAULT_CONFIG.maxPages}，上限 5000）
@@ -2649,7 +3579,7 @@ var HELP_TEXT = `NGA 安价统计 v${VERSION} — 按楼层/时间筛选并汇�
       --base-url <URL>        使用的 NGA 域名（默认 https://bbs.nga.cn）
 
 输出：
-  -f, --format <值>           输出格式：md（默认）| csv | json
+  -f, --format <值>           输出格式：md（默认）| csv | json | list（每行“序号+项目名”的纯文本编号列表）
   -o, --output <文件>         写入文件；不指定则输出到标准输出
   -h, --help                  显示本帮助
   -V, --version               显示版本号
@@ -2658,11 +3588,14 @@ var HELP_TEXT = `NGA 安价统计 v${VERSION} — 按楼层/时间筛选并汇�
   nga-anjia-stats -t 43408629 --floor-from 21 --floor-to 59 -f md -o report.md
   nga-anjia-stats -t "https://bbs.nga.cn/read.php?tid=43408629" --from "2025-03-01 00:00" --to "2025-03-02 00:00" -f csv -o anjia.csv
   nga-anjia-stats -t 43408629 --floor-from 21 --floor-to 59 --host-uid 62969070 --format json
+  nga-anjia-stats -t 46073217 --recent-days 3 --format list -o 安价列表.txt
+  nga-anjia-stats -t 46073217 --recent-hours 12 --format list
 
 说明：
   · 仅做只读 GET 请求，遵守请求间隔；时间均为北京时间（UTC+8）。
   · 命令行以访客身份读取，NGA 可能不返回用户名（以 UID 显示）；在浏览器油猴脚本中登录后统计可显示用户名。
   · 结果只识别正文中明确写出的“抽中：xxx”“安价结果：xxx”等标记，以及带编号候选列表的骰点楼；不猜测骰点值。
+  · “（权重2）/权重+1”等标注计入基础权重；引用原安价楼回复“加权”或写“加权：选项名”会为对应项目增加权重票（默认 +1）。
 `;
 function parseCliArgs(argv) {
   const options = {
@@ -2675,8 +3608,11 @@ function parseCliArgs(argv) {
     resultAuthors: "",
     matchMode: "",
     customRegex: "",
+    recentDays: "",
+    recentHours: "",
     includeOp: true,
     dedupe: true,
+    weighting: true,
     maxPages: "",
     requestDelayMs: "",
     timeoutMs: "",
@@ -2694,6 +3630,8 @@ function parseCliArgs(argv) {
     ["--floor-to", "floorTo"],
     ["--from", "timeFrom"],
     ["--to", "timeTo"],
+    ["--recent-days", "recentDays"],
+    ["--recent-hours", "recentHours"],
     ["--host-uid", "hostUid"],
     ["--result-authors", "resultAuthors"],
     ["--match-mode", "matchMode"],
@@ -2714,7 +3652,8 @@ function parseCliArgs(argv) {
     ["-V", ["version", true]],
     ["--version", ["version", true]],
     ["--no-dedupe", ["dedupe", false]],
-    ["--exclude-op", ["includeOp", false]]
+    ["--exclude-op", ["includeOp", false]],
+    ["--no-weighting", ["weighting", false]]
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     let arg = argv[i];
@@ -2770,8 +3709,11 @@ async function runCli(argv = process.argv.slice(2), io = {}) {
   if (!io.noSignals) process.once("SIGINT", onSigint);
   try {
     const format = String(options.format || "md").toLowerCase();
-    if (!["md", "markdown", "csv", "json"].includes(format)) {
-      throw new AnjiaError("INVALID_INPUT", "--format 只能是 md、csv 或 json。");
+    if (!["md", "markdown", "csv", "json", "list", "txt"].includes(format)) {
+      throw new AnjiaError("INVALID_INPUT", "--format 只能是 md、csv、json 或 list（txt）。");
+    }
+    if (options.recentDays !== "" && options.recentHours !== "") {
+      throw new AnjiaError("INVALID_INPUT", "--recent-days 与 --recent-hours 只能二选一。");
     }
     if (!options.thread) {
       throw new AnjiaError("INVALID_INPUT", "缺少 --thread（帖子地址或 TID）。使用 --help 查看用法。");
@@ -2789,13 +3731,16 @@ async function runCli(argv = process.argv.slice(2), io = {}) {
       floorFrom: options.floorFrom,
       floorTo: options.floorTo,
       timeFrom: options.timeFrom,
-      timeTo: options.timeTo
+      timeTo: options.timeTo,
+      recentValue: options.recentDays !== "" ? options.recentDays : options.recentHours,
+      recentUnit: options.recentHours !== "" ? "hour" : "day"
     });
     const rawConfig = {
       includeOp: options.includeOp,
       hostUid: options.hostUid,
       resultAuthors: options.resultAuthors || void 0,
       dedupe: options.dedupe,
+      weighting: options.weighting,
       matchMode: options.matchMode || void 0,
       customPattern: options.customRegex || void 0,
       maxPages: options.maxPages || void 0,
@@ -2831,6 +3776,8 @@ async function runCli(argv = process.argv.slice(2), io = {}) {
     if (format === "csv") content = renderCsv(report);
     else if (format === "json") content = `${renderJson(report)}
 `;
+    else if (format === "list" || format === "txt") content = `${renderSlotList(report.slotList)}
+`;
     else content = renderMarkdown(report);
     if (options.output) {
       const outPath = resolve(options.output);
@@ -2838,7 +3785,7 @@ async function runCli(argv = process.argv.slice(2), io = {}) {
       writeFileSync(outPath, content, "utf8");
       stderr.write(`已写入 ${outPath}
 `);
-    } else if (format === "csv") {
+    } else if (format === "csv" || format === "list" || format === "txt") {
       stdout.write(content);
     } else {
       stdout.write(content.endsWith("\n") ? content : `${content}

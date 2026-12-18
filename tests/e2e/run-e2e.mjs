@@ -69,11 +69,13 @@ async function openPanel(page) {
   await page.locator('#aas-panel').waitFor({ state: 'visible' });
 }
 
-async function fillFilters(page, { floorFrom = '', floorTo = '', timeFrom = '', timeTo = '' } = {}) {
+async function fillFilters(page, { floorFrom = '', floorTo = '', timeFrom = '', timeTo = '', recentValue = '', recentUnit = 'day' } = {}) {
   await page.locator('#aas-floor-from').fill(floorFrom);
   await page.locator('#aas-floor-to').fill(floorTo);
   await page.locator('#aas-time-from').fill(timeFrom);
   await page.locator('#aas-time-to').fill(timeTo);
+  await page.locator('#aas-recent-value').fill(recentValue);
+  await page.locator('#aas-recent-unit').selectOption(recentUnit);
 }
 
 async function exportAndRead(page, buttonText, filenameRe) {
@@ -166,8 +168,20 @@ async function runDesktopSuite(browser, demo, browserLabel) {
   assert.ok(headText.includes('第 20–39 楼'));
   assert.ok(headText.includes('扫描第 2 页 / 共 4 页'));
   assert.equal(await page.locator('#aas-empty').isVisible(), false);
+  // 默认进入“列表”标签页：按时间顺序的编号列表，可直接复制
+  assert.equal(await page.locator('.aas-tab[aria-selected="true"]').getAttribute('data-tab'), 'list');
+  const listLines = (await page.locator('#aas-panel-list .aas-slot-list').innerText()).replace(/\r\n/g, '\n').trim().split('\n');
+  assert.equal(listLines.length, 10);
+  assert.ok(listLines.every((line, i) => line.startsWith(String(i + 1)) && line.length > String(i + 1).length), '每行应为“序号+项目名”');
+  await page.locator('#aas-results .aas-export-btn', { hasText: '复制列表' }).click();
+  await page.waitForTimeout(150);
+  const copiedList = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(copiedList.replace(/\r\n/g, '\n'), listLines.join('\n'));
+  assert.match(await page.locator('.aas-toast').innerText(), /已复制安价列表（10 项）/u);
+  await screenshot(page, 'desktop-list.png');
+  await clickTab(page, 'overview');
   await screenshot(page, 'desktop-overview.png');
-  record('楼层筛选统计：摘要卡、范围信息与总览渲染');
+  record('楼层筛选统计：摘要、按时间排序的编号列表一键复制与总览渲染');
 
   assert.equal(await page.locator('#aas-tab-participants .aas-tab-count').innerText(), '10');
   assert.equal(await page.locator('#aas-tab-items .aas-tab-count').innerText(), '10');
@@ -298,6 +312,13 @@ async function runDesktopSuite(browser, demo, browserLabel) {
   assert.equal(fullStats.duplicateSubmissionCount, 2);
   assert.equal(fullStats.invalidSubmissionCount, 6);
   assert.equal(fullStats.missingFloorCount, 3);
+  assert.equal(await page.locator('.aas-tab[aria-selected="true"]').getAttribute('data-tab'), 'list');
+  const fullList = (await page.locator('#aas-panel-list .aas-slot-list').innerText()).replace(/\r\n/g, '\n').trim().split('\n');
+  assert.equal(fullList.length, 43);
+  assert.equal(fullList[0], '1吉他拨片护身符');
+  assert.ok(fullList[42].startsWith('43'));
+  await screenshot(page, 'desktop-list-full.png');
+  await clickTab(page, 'overview');
   await screenshot(page, 'desktop-overview-full.png');
   record('全量统计：43 条有效 / 17 位参与者 / 36 个项目 / 4 条结果');
 
@@ -388,12 +409,71 @@ async function runDesktopSuite(browser, demo, browserLabel) {
   record('时间筛选（datetime-local，北京时间）：16 条有效、2 页提前停止');
   await fillFilters(page);
 
+  // ---------- C2. 近 N 小时 / 近 N 天 ----------
+  await page.locator('#aas-recent-value').fill('1');
+  await page.locator('#aas-recent-unit').selectOption('hour');
+  await page.locator('#aas-start').click();
+  await page.waitForFunction(() => {
+    const api = window.__NGA_ANJIA_STATS__;
+    const r = api.getReport();
+    return Boolean(r && r.meta?.query?.recent && !api.isRunning());
+  }, null, { timeout: 15000 });
+  await waitForDone(page);
+  const recentEmpty = await page.evaluate(() => {
+    const r = window.__NGA_ANJIA_STATS__.getReport();
+    return { scanned: r.stats.pagesScanned, valid: r.stats.validSubmissions, direction: r.meta.scan.direction, stopped: r.meta.scan.stoppedByTime, timeText: r.meta.query.scope.timeText, recent: r.meta.query.recent };
+  });
+  assert.deepEqual(recentEmpty.recent, { value: 1, unit: 'hour' });
+  assert.equal(recentEmpty.direction, 'newest-first');
+  assert.equal(recentEmpty.stopped, true);
+  assert.equal(recentEmpty.scanned, 0);
+  assert.equal(recentEmpty.valid, 0);
+  assert.match(recentEmpty.timeText, /^近 1 小时（/u);
+  assert.deepEqual(await cardNumbers(page), ['0', '0', '0', '0']);
+  assert.ok((await page.locator('#aas-results .aas-result-head').innerText()).includes('已按近 1 小时从最新楼层向前扫描'));
+  assert.ok((await page.locator('#aas-panel-list').innerText()).includes('暂无安价列表'));
+  await screenshot(page, 'desktop-recent-empty.png');
+
+  // 近 20000 小时覆盖样本帖全部楼层（2025-03），从最新页向前读取并全部计入
+  await page.locator('#aas-recent-value').fill('20000');
+  await page.locator('#aas-start').click();
+  await page.waitForFunction(() => {
+    const api = window.__NGA_ANJIA_STATS__;
+    const r = api.getReport();
+    return Boolean(r && r.meta?.query?.recent?.value === 20000 && !api.isRunning());
+  }, null, { timeout: 15000 });
+  await waitForDone(page);
+  const recentAll = await page.evaluate(() => {
+    const r = window.__NGA_ANJIA_STATS__.getReport();
+    return { valid: r.stats.validSubmissions, scanned: r.stats.pagesScanned, pagesUsed: r.meta.scan.pagesUsed, direction: r.meta.scan.direction, recent: r.meta.query.recent, timeText: r.meta.query.scope.timeText };
+  });
+  assert.equal(recentAll.valid, 43);
+  assert.equal(recentAll.scanned, 4);
+  assert.deepEqual(recentAll.pagesUsed, [1, 2, 3, 4]);
+  assert.equal(recentAll.direction, 'newest-first');
+  assert.deepEqual(recentAll.recent, { value: 20000, unit: 'hour' });
+  assert.match(recentAll.timeText, /^近 20000 小时（/u);
+  assert.deepEqual(await cardNumbers(page), ['43', '17', '36', '4']);
+  assert.equal((await page.locator('#aas-panel-list .aas-slot-list').innerText()).trim().split('\n').length, 43);
+  await screenshot(page, 'desktop-recent-list.png');
+
+  // 手动时间范围与“近 N 天/小时”二选一校验
+  await page.locator('#aas-time-from').fill('2025-03-01T10:00');
+  await page.locator('#aas-recent-value').fill('3');
+  await page.locator('#aas-recent-unit').selectOption('day');
+  await page.locator('#aas-start').click();
+  await page.locator('#aas-time-error').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#aas-time-error').innerText(), /只能二选一/u);
+  assert.equal((await statsOf(page)).validSubmissions, 43, '校验失败不应覆盖上一次结果');
+  await fillFilters(page);
+  record('近期筛选（近 N 小时/天）：最新页向前提前停止、全量覆盖与二选一校验');
+
   // ---------- D. 表单校验与自定义正则 ----------
   await page.locator('#aas-thread').fill('https://example.com/read.php?tid=1');
   await page.locator('#aas-start').click();
   await page.locator('#aas-thread-error').waitFor({ state: 'visible' });
   assert.match(await page.locator('#aas-thread-error').innerText(), /不支持的站点/u);
-  assert.equal((await statsOf(page)).validSubmissions, 16, '校验失败不应覆盖上一次结果');
+  assert.equal((await statsOf(page)).validSubmissions, 43, '校验失败不应覆盖上一次结果');
   await page.locator('#aas-thread').fill('990001');
 
   await fillFilters(page, { floorFrom: '10', floorTo: '5' });
@@ -498,6 +578,10 @@ async function runMobileSuite(browser, demo) {
   });
   assert.ok(overflow.bodyScrollWidth <= overflow.bodyClientWidth + 1, `正文横向溢出：${JSON.stringify(overflow)}`);
   assert.ok(overflow.panelScrollWidth <= overflow.panelClientWidth + 1, `面板横向溢出：${JSON.stringify(overflow)}`);
+  assert.equal(await mPage.locator('.aas-tab[aria-selected="true"]').getAttribute('data-tab'), 'list');
+  assert.equal((await mPage.locator('#aas-panel-list .aas-slot-list').innerText()).trim().split('\n').length, 10);
+  await screenshot(mPage, 'mobile-list.png');
+  await clickTab(mPage, 'overview');
   await screenshot(mPage, 'mobile-overview.png');
   await clickTab(mPage, 'items');
   assert.equal(await mPage.locator('#aas-panel-items .aas-project').count(), 10);
@@ -506,7 +590,7 @@ async function runMobileSuite(browser, demo) {
   assert.equal(await mPage.locator('#aas-panel-results .aas-event').count(), 2);
   await screenshot(mPage, 'mobile-results.png');
   assert.deepEqual(errors, []);
-  record('移动端 390×844：面板贴合视口、无横向溢出、统计/标签页正常');
+  record('移动端 390×844：面板贴合视口、无横向溢出、编号列表与标签页正常');
   await mobileContext.close();
   return { checks };
 }
@@ -527,6 +611,152 @@ async function runEdgeSmoke(browser, demo) {
   console.log('  [PASS] Edge 冒烟：打开面板、楼层统计、CSV 导出');
 }
 
+async function runWeightedSuite(browser, demo) {
+  const checks = [];
+  const record = (name) => { checks.push(name); console.log(`  [PASS] ${name}`); };
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai',
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
+  const page = await context.newPage();
+  const pageErrors = [];
+  const consoleErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  page.on('console', (msg) => { if (msg.type() === 'error' && !/favicon/u.test(msg.text())) consoleErrors.push(msg.text()); });
+  await page.goto(demo.weightedEntryUrl, { waitUntil: 'domcontentloaded' });
+  await page.addScriptTag({ path: distPath });
+  await page.locator('#aas-launcher').waitFor({ state: 'visible', timeout: 5000 });
+  await openPanel(page);
+  assert.equal(await page.locator('#aas-thread').inputValue(), demo.weightedEntryUrl, '当前帖地址应自动预填');
+  assert.equal(await page.locator('#aas-weighting').isChecked(), true, '加权解析默认开启');
+  await page.locator('#aas-thread').fill('990002');
+  await fillFilters(page);
+  await page.locator('#aas-start').click();
+  await page.waitForFunction(() => {
+    const api = window.__NGA_ANJIA_STATS__;
+    return api && !api.isRunning() && api.getReport()?.stats?.weightTotal === 20.5;
+  }, null, { timeout: 20000 });
+  await waitForDone(page);
+  assert.deepEqual(await cardNumbers(page), ['9', '8', '5', '0']);
+  const statusText = await page.locator('#aas-status').innerText();
+  assert.match(statusText, /统计完成：有效安价 9 条，参与者 8 人，项目 5 个，结果记录 0 条，加权票 12 条（总权重 20\.5）/u);
+  const headText = await page.locator('#aas-results .aas-result-head').innerText();
+  assert.ok(headText.includes('加权：12 票 · 总权重 20.5'), '头部应显示加权票与总权重');
+  record('加权帖：9 条有效安价 / 8 位参与者 / 5 项 / 总权重 20.5，头部与状态含加权摘要');
+
+  // 加权帖默认进入编号列表：按时间展开权重名额（基础权重 + 加权票）
+  assert.equal(await page.locator('.aas-tab[aria-selected="true"]').getAttribute('data-tab'), 'list');
+  const weightedList = (await page.locator('#aas-panel-list .aas-slot-list').innerText()).replace(/\r\n/g, '\n').trim().split('\n');
+  assert.equal(weightedList.length, 21);
+  assert.deepEqual(weightedList.slice(0, 5), ['1圣光护盾', '2圣光护盾', '3圣光护盾', '4暗影匕首', '5暗影匕首']);
+  assert.deepEqual(weightedList.slice(19), ['20雷鸣长枪', '21雷鸣长枪']);
+  const weightedListText = await page.locator('#aas-panel-list').innerText();
+  assert.ok(weightedListText.includes('已按权重展开'));
+  assert.ok(weightedListText.includes('小数权重已四舍五入为整数名额'));
+  await page.locator('#aas-results .aas-export-btn', { hasText: '复制列表' }).click();
+  await page.waitForTimeout(150);
+  const copiedWeighted = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(copiedWeighted.replace(/\r\n/g, '\n'), weightedList.join('\n'));
+  assert.match(await page.locator('.aas-toast').innerText(), /已复制安价列表（21 项）/u);
+  await screenshot(page, 'desktop-weighted-list.png');
+  record('加权帖编号列表：按时间/楼层展开 21 个名额（基础权重 + 加权票），一键复制与页面文本一致');
+
+  await clickTab(page, 'overview');
+  const overviewText = await page.locator('#aas-panel-overview').innerText();
+  assert.ok(overviewText.includes('加权解析'));
+  assert.ok(overviewText.includes('已开启：标注 + 加权票，总权重 20.5（加权票 +7）'));
+  assert.ok(overviewText.includes('加权：带权重标注的安价 5 条，加权票 12 条（已计入 7 条，增加权重 +7；重复去重 1 条，未解析 4 条），总权重 20.5。'));
+  await screenshot(page, 'desktop-weighted-overview.png');
+  record('加权帖总览：统计口径与关键发现展示总权重、计入/去重/未解析数量');
+
+  await clickTab(page, 'items');
+  const itemsText = await page.locator('#aas-panel-items').innerText();
+  assert.ok(itemsText.includes('按总权重排序'));
+  const firstProject = page.locator('#aas-panel-items .aas-project').first();
+  const firstText = await firstProject.innerText();
+  assert.ok(firstText.includes('圣光护盾'));
+  assert.ok(firstText.includes('4 次'));
+  assert.ok(firstText.includes('权重 11'));
+  assert.ok(firstText.includes('总权重 11 = 基础 6 + 加权票 +5（5 票）'));
+  assert.ok(firstText.includes('高松灯'));
+  assert.ok(firstText.includes('（自加权）'));
+  assert.ok(firstText.includes('千早爱音 ×2'));
+  const secondText = await page.locator('#aas-panel-items .aas-project').nth(1).innerText();
+  assert.ok(secondText.includes('暗影匕首'));
+  assert.ok(secondText.includes('权重 4'));
+  await screenshot(page, 'desktop-weighted-items.png');
+  record('加权帖项目标签页：按总权重排序、权重构成、加权票与自加权标记');
+
+  await clickTab(page, 'participants');
+  const participantsText = await page.locator('#aas-panel-participants').innerText();
+  assert.ok(participantsText.includes('加权投票者（7 人，含只加权未提交安价者）'));
+  assert.ok(participantsText.includes('高松灯'));
+  assert.ok(participantsText.includes('（仅加权）'));
+  assert.ok(participantsText.includes('八幡海铃'));
+  assert.ok(participantsText.includes('丰川祥子'));
+  assert.ok(participantsText.includes('加权 1 次（+1）'));
+  assert.ok(participantsText.includes('圣光护盾'));
+  await screenshot(page, 'desktop-weighted-participants.png');
+  record('加权帖参与者标签页：提交者加权次数与“仅加权”投票者记录');
+
+  await clickTab(page, 'anomalies');
+  const anomaliesText = await page.locator('#aas-panel-anomalies').innerText();
+  assert.ok(anomaliesText.includes('未解析的加权票（未计入权重）'));
+  assert.ok(anomaliesText.includes('重复加权票（已去重 1 条）'));
+  assert.ok(anomaliesText.includes('自加权提示（已计入权重）'));
+  assert.ok(anomaliesText.includes('匹配到多个安价项目'));
+  assert.ok(anomaliesText.includes('引用回复中没有找到与“雷霆战锤”匹配的安价'));
+  assert.ok(anomaliesText.includes('仅包含权重标记'));
+  await screenshot(page, 'desktop-weighted-anomalies.png');
+  record('加权帖异常标签页：未解析加权票、重复加权票、自加权提示与无效权重占位');
+
+  const md = await exportAndRead(page, 'Markdown', /\.md$/u);
+  assert.ok(md.content.includes('**加权统计**：带权重标注的安价 **5** 条'));
+  assert.ok(md.content.includes('加权票 **12** 条'));
+  assert.ok(md.content.includes('全部项目总权重 **20.5**'));
+  assert.ok(md.content.includes('| 1 | 圣光护盾 | 4 | 11（53.7%） | 基础 6 + 加权 +5（5 票） |'));
+  assert.ok(md.content.includes('### 加权投票者（7 人）'));
+  const csv = await exportAndRead(page, 'CSV', /\.csv$/u);
+  const csvRows = parseCsvRows(csv.content);
+  assert.equal(csvRows.length, 10);
+  assert.deepEqual(csvRows[0].slice(-3), ['基础权重', '项目总权重', '加权说明']);
+  const json = await exportAndRead(page, 'JSON', /\.json$/u);
+  const jsonReport = JSON.parse(json.content);
+  assert.equal(jsonReport.stats.weightTotal, 20.5);
+  assert.equal(jsonReport.stats.weightVotesApplied, 7);
+  assert.equal(jsonReport.stats.weightVotesUnresolved, 4);
+  assert.equal(jsonReport.items[0].weightVotes.length, 5);
+  record('加权帖导出：Markdown / CSV / JSON 均含权重字段与加权记录');
+
+  // 关闭“解析加权”后重新统计：不解析标注与加权票
+  await page.keyboard.press('Escape');
+  await page.locator('#aas-overlay').waitFor({ state: 'hidden' });
+  await openPanel(page);
+  const detailsOpen = await page.locator('#aas-advanced').evaluate((el) => el.open);
+  if (!detailsOpen) await page.locator('#aas-advanced summary').click();
+  await page.locator('#aas-weighting').uncheck();
+  await page.locator('#aas-start').click();
+  await page.waitForFunction(() => {
+    const api = window.__NGA_ANJIA_STATS__;
+    const stats = api?.getReport()?.stats;
+    return Boolean(api && !api.isRunning() && stats && stats.weightingEnabled === false && stats.skippedWeightVoteCount === 12);
+  }, null, { timeout: 20000 });
+  await waitForDone(page);
+  assert.deepEqual(await cardNumbers(page), ['10', '9', '9', '0']);
+  await clickTab(page, 'overview');
+  const offOverview = await page.locator('#aas-panel-overview').innerText();
+  assert.ok(offOverview.includes('已关闭（不解析权重标注与“加权”票）'));
+  const offStatus = await page.locator('#aas-status').innerText();
+  assert.equal(offStatus.includes('加权票'), false);
+  record('关闭加权解析：忽略 12 条加权楼且不解析权重标注（10 条有效 / 9 位参与者）');
+
+  assert.deepEqual(pageErrors, [], `加权帖页面脚本错误：${pageErrors.join(' | ')}`);
+  assert.deepEqual(consoleErrors, [], `加权帖控制台错误：${consoleErrors.join(' | ')}`);
+  record('加权帖运行期间无页面异常与控制台错误');
+  await context.close();
+  return { checks };
+}
+
 const browserInfo = {};
 let demo;
 let failed = false;
@@ -545,6 +775,8 @@ try {
   const desktop = await runDesktopSuite(chrome, demo, 'Chrome');
   console.log('[Chrome] 移动端布局');
   const mobile = await runMobileSuite(chrome, demo);
+  console.log('[Chrome] 加权帖流程');
+  const weighted = await runWeightedSuite(chrome, demo);
   await chrome.close();
 
   // Edge 冒烟（隔离无头模式；若本机 Edge 无法以临时配置启动，则记录原因并跳过，不干扰用户正在使用的浏览器）
@@ -575,16 +807,20 @@ try {
     browsers: browserInfo,
     desktopChecks: desktop.checks,
     mobileChecks: mobile.checks,
+    weightedChecks: weighted.checks,
     edgeSmoke: Boolean(browserInfo.edge),
     edgeNote,
     screenshots: [
-      'desktop-form.png', 'desktop-overview.png', 'desktop-overview-full.png', 'desktop-participants.png',
-      'desktop-items.png', 'desktop-results.png', 'desktop-anomalies.png', 'desktop-time-filter.png',
-      'mobile-form.png', 'mobile-overview.png', 'mobile-items.png', 'mobile-results.png',
+      'desktop-form.png', 'desktop-list.png', 'desktop-overview.png', 'desktop-list-full.png', 'desktop-overview-full.png',
+      'desktop-participants.png', 'desktop-items.png', 'desktop-results.png', 'desktop-anomalies.png',
+      'desktop-time-filter.png', 'desktop-recent-empty.png', 'desktop-recent-list.png',
+      'desktop-weighted-list.png', 'desktop-weighted-overview.png', 'desktop-weighted-items.png',
+      'desktop-weighted-participants.png', 'desktop-weighted-anomalies.png',
+      'mobile-form.png', 'mobile-list.png', 'mobile-overview.png', 'mobile-items.png', 'mobile-results.png',
     ],
   };
   writeFileSync(resolve(artifactsDir, 'e2e-summary.json'), JSON.stringify(summary, null, 2), 'utf8');
-  console.log(`\nE2E 全部通过：Chrome 完整流程 + 移动端 + ${browserInfo.edge ? 'Edge 冒烟' : '（无 Edge）'}。`);
+  console.log(`\nE2E 全部通过：Chrome 完整流程 + 移动端 + 加权帖流程 + ${browserInfo.edge ? 'Edge 冒烟' : '（无 Edge）'}。`);
 } catch (error) {
   failed = true;
   console.error('\nE2E 失败：', error && error.stack ? error.stack : error);

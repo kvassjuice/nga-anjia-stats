@@ -176,9 +176,9 @@
     <div class="wrap">
       <section class="hero">
         <div>
-          <p class="eyebrow">NGA 安科 · 安价统计工具 · v1.0.0</p>
-          <h1>把散落在楼层里的安价，<br>收拢成一份<em>可核对</em>的报告。</h1>
-          <p class="lead">输入帖子地址或 TID，按楼层或北京时间筛选。自动识别安价，汇总参与者、项目与次数，核验结果记录，并把重复、无效、缺失楼层和隐藏内容逐条说明。油猴脚本与命令行都只做只读统计。</p>
+          <p class="eyebrow">NGA 安科 · 安价统计工具 · v1.1.0</p>
+          <h1>把散落在楼层里的安价，<br>收拢成一份<em>可直接用</em>的列表。</h1>
+          <p class="lead">输入帖子地址或 TID，按楼层、时间或“近 N 天 / 近 N 小时”筛选。自动识别安价与加权，默认给出按时间顺序排列、每行“序号+项目名”的编号列表，一点即复制；参与者、项目权重、结果记录与异常另页核对。油猴脚本与命令行都只做只读统计。</p>
           <div class="actions">
             <a class="btn btn-primary" href="https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js">安装油猴脚本</a>
             <a class="btn btn-ghost" href="https://github.com/kvassjuice/nga-anjia-stats">查看 GitHub 仓库</a>
@@ -187,8 +187,8 @@
           <div class="meta-line"><span>只读 GET，不回复帖子</span><span>数据只在本机处理</span><span>默认 300ms 请求间隔</span><span>桌面与手机均可用</span></div>
         </div>
         <figure class="frame" style="margin:0">
-          <img src="assets/screenshots/desktop-overview-full.png" width="1080" height="675" alt="NGA 安价统计桌面界面：总览、摘要卡与高频项目柱状图">
-          <figcaption class="frame-caption"><strong>总览</strong><span>合成测试帖 TID 990001 · 43 条有效安价 · 17 位参与者 · 36 个项目</span></figcaption>
+          <img src="assets/screenshots/desktop-list.png" width="1080" height="675" alt="NGA 安价统计桌面界面：按时间顺序排列的编号列表与一键复制">
+          <figcaption class="frame-caption"><strong>编号列表 · 默认视图</strong><span>每行“序号+项目名”，按时间顺序排列；加权时自动展开名额，一键复制即可使用</span></figcaption>
         </figure>
       </section>
 
@@ -201,17 +201,17 @@
           <div class="channel">
             <div class="channel-title"><span>GitHub Release</span><small>推荐 · 始终最新</small></div>
             <div class="link-box"><code id="url-github">https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-github">复制</button></div>
-            <div class="channel-links"><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js">直接安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.0.0">查看 v1.0.0 发布说明</a></div>
+            <div class="channel-links"><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js">直接安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.1.0">查看 v1.1.0 发布说明</a></div>
           </div>
           <div class="channel">
-            <div class="channel-title"><span>jsDelivr</span><small>固定版本 v1.0.0</small></div>
-            <div class="link-box"><code id="url-jsdelivr">https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.0.0/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-jsdelivr">复制</button></div>
-            <div class="channel-links"><a href="https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.0.0/dist/nga-anjia-stats.user.js">从 jsDelivr 安装 →</a></div>
+            <div class="channel-title"><span>jsDelivr</span><small>固定版本 v1.1.0</small></div>
+            <div class="link-box"><code id="url-jsdelivr">https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.1.0/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-jsdelivr">复制</button></div>
+            <div class="channel-links"><a href="https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.1.0/dist/nga-anjia-stats.user.js">从 jsDelivr 安装 →</a></div>
           </div>
           <div class="channel">
-            <div class="channel-title"><span>RawGithack</span><small>独立 CDN · 固定版本 v1.0.0</small></div>
-            <div class="link-box"><code id="url-githack">https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.0.0/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-githack">复制</button></div>
-            <div class="channel-links"><a href="https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.0.0/dist/nga-anjia-stats.user.js">从 RawGithack 安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/tree/main/dist">查看 dist 构建产物</a></div>
+            <div class="channel-title"><span>RawGithack</span><small>独立 CDN · 固定版本 v1.1.0</small></div>
+            <div class="link-box"><code id="url-githack">https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.1.0/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-githack">复制</button></div>
+            <div class="channel-links"><a href="https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.1.0/dist/nga-anjia-stats.user.js">从 RawGithack 安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/tree/main/dist">查看 dist 构建产物</a></div>
           </div>
         </div>
       </section>
@@ -221,34 +221,34 @@
         <h2 class="section-title">从输入帖子到导出报告，每一步都可核对</h2>
         <p class="section-lead">不是简单地把含“安价”二字的楼层堆在一起，而是把提交、项目归并、结果关联与异常分开处理，让统计口径清晰、可解释。</p>
         <div class="features">
-          <article class="feature"><span class="feature-no">01</span><h3>地址与范围</h3><p>支持 TID、NGA 各镜像链接、分享文案；楼层范围只读取相关页面，时间范围按北京时间闭区间过滤，设置结束时间可提前停止。</p></article>
-          <article class="feature"><span class="feature-no">02</span><h3>更稳的安价识别</h3><p>兼容“第一个安价：”“强化安价：”“安价人物/装备/道具”等写法；剔除引用、代码块、图片与讨论句，不被征集和统计楼干扰。</p></article>
-          <article class="feature"><span class="feature-no">03</span><h3>按项目归并</h3><p>按“名/名称/名字：”行或首行精要归并同一项目：不同参与者同名提交合并累计次数，同一参与者重复提交默认只计一次并标明来源。</p></article>
-          <article class="feature"><span class="feature-no">04</span><h3>结果有据可查</h3><p>识别“安价结果：”“抽中：”“最终抽中：”等明确标记，展示候选池并把“抽中”关联到最近未解决候选池；不猜测 NGA 骰点值。</p></article>
-          <article class="feature"><span class="feature-no">05</span><h3>异常单独成页</h3><p>重复读取、重复提交、空内容与占位、缺失楼层（抽楼/隐藏）、缺失时间/楼层/作者与未解析结果楼，全部给出原因与楼层入口。</p></article>
-          <article class="feature"><span class="feature-no">06</span><h3>可带走的结果</h3><p>一键复制 Markdown，下载 Markdown / CSV / JSON。CSV 带 BOM、防公式注入；命令行与油猴脚本共用同一套核心与口径。</p></article>
+          <article class="feature"><span class="feature-no">01</span><h3>地址与范围</h3><p>支持 TID、NGA 各镜像链接、分享文案；楼层范围只读取相关页面，时间范围按北京时间闭区间过滤；新增“近 N 天 / 近 N 小时”，未限楼层时从最新页向前读、覆盖范围即停。</p></article>
+          <article class="feature"><span class="feature-no">02</span><h3>编号列表，一点即用</h3><p>默认进入“列表”标签页：按楼层/发帖时间顺序，每行严格为 <code>序号+安价项目名</code>（如 <code>1藤都子</code>）。“复制列表”直接进剪贴板，也可下载 TXT 或用 CLI <code>-f list</code>。</p></article>
+          <article class="feature"><span class="feature-no">03</span><h3>加权安价算得上</h3><p>“（权重2）/ 权重+1 / 权重：1.5”等标注计入基础权重；引用原安价楼回复“加权”、<code>安价1：加权</code> 或写“加权：选项名”计为加权票；按基础权重 + 加权票排序并展开列表名额。</p></article>
+          <article class="feature"><span class="feature-no">04</span><h3>按项目归并与权重核对</h3><p>按“名/名称/名字：”行或首行精要归并同一项目；展示次数、基础权重、加权票、总权重、提交者与楼层；同一参与者重复提交或重复加权默认去重并标明来源。</p></article>
+          <article class="feature"><span class="feature-no">05</span><h3>更稳的识别与结果</h3><p>兼容“第一个安价：”“安价人物/装备/道具”“安价1：”“安价副本1：”等写法；剔除引用、代码块、图片与讨论句；识别明确结果与骰点候选池，不猜测骰点值。</p></article>
+          <article class="feature"><span class="feature-no">06</span><h3>异常明示，可核可查</h3><p>重复/未解析加权票、自加权、仅权重标记、重复提交、无效占位、缺失楼层与缺失时间/作者/楼层分别成组列出；支持导出 Markdown / CSV / JSON，界面更轻、更直接。</p></article>
         </div>
       </section>
 
       <section class="block" id="showcase">
         <p class="section-kicker">Interface</p>
-        <h2 class="section-title">一份报告，六个视角</h2>
-        <p class="section-lead">总览看全局，参与者看谁投了什么，安价项目看聚合与中选，结果看候选与结论，异常看被处理的问题，明细逐条核对原文。</p>
+        <h2 class="section-title">默认就是开奖用的列表，其余视角按需查看</h2>
+        <p class="section-lead">列表给结果，总览看口径，参与者看谁投了什么，安价项目看权重构成与中选，结果看候选与结论，异常看被处理的问题，明细逐条核对原文。</p>
         <div class="showcase">
-          <figure class="shot" style="margin:0"><img src="assets/screenshots/desktop-participants.png" alt="参与者汇总表格与中选标记" loading="lazy"><figcaption><strong>参与者</strong>：次数、占比、项目与楼层链接；中选项目直接标记。</figcaption></figure>
-          <figure class="shot" style="margin:0"><img src="assets/screenshots/desktop-results.png" alt="结果记录与骰点候选池" loading="lazy"><figcaption><strong>结果</strong>：跨楼关联中选标记，候选池与未匹配项都清楚写明。</figcaption></figure>
+          <figure class="shot" style="margin:0"><img src="assets/screenshots/desktop-weighted-items.png" alt="安价项目：总权重构成、加权票与自加权标记" loading="lazy"><figcaption><strong>加权项目</strong>：总权重 = 基础权重 + 加权票；每条加权票在对应楼层位置进入列表。</figcaption></figure>
+          <figure class="shot" style="margin:0"><img src="assets/screenshots/desktop-weighted-list.png" alt="加权演示帖的编号列表，按时间展开 21 个名额" loading="lazy"><figcaption><strong>加权列表</strong>：基础权重与加权票按时间位置展开为名额，小数权重四舍五入并注明。</figcaption></figure>
         </div>
         <div class="phone-row">
-          <div class="phone"><img src="assets/screenshots/mobile-overview.png" alt="手机视口下的安价统计总览" loading="lazy"></div>
+          <div class="phone"><img src="assets/screenshots/mobile-list.png" alt="手机视口下的编号列表与复制按钮" loading="lazy"></div>
           <div class="phone-copy">
-            <h3>在手机上也能顺手核对</h3>
-            <p>面板在小屏幕上铺满视口、输入框单列排布、标签自动换行、表格可横向滚动，不会把 NGA 页面撑宽。桌面端的表单、状态与结果在刷新前会保留。</p>
+            <h3>在手机上也能顺手复制</h3>
+            <p>界面改版后更轻：单行标题、紧凑查询区与细分隔线。小屏幕上输入框单列排布、标签可滑动、表格可横向滚动，“复制列表”就在列表上方，不会把 NGA 页面撑宽。</p>
             <ul class="checklist">
               <li>Shadow DOM 隔离样式，不污染原页面</li>
+              <li>默认列表视图，复制列表一键完成</li>
+              <li>“近 N 天 / 近 N 小时”手机同样可用</li>
               <li>Esc 关闭，重新打开结果仍在</li>
               <li>运行中可随时取消，不发半成品</li>
-              <li>高级设置恢复默认不影响当前筛选</li>
-              <li>请求失败给出可操作的中文提示</li>
               <li>配置自动记忆，下次打开即用</li>
             </ul>
           </div>
@@ -265,7 +265,9 @@
             <ul>
               <li><code>安价：内容</code>、<code>安价: 内容</code>，可带“第一个”“自己的”“强化”“强化兑换”等前缀</li>
               <li>编号行 <code>1、安价：选项A</code>；同楼多个触发词分别计数</li>
+              <li>槽位/副本写法：<code>安价1：xxx</code>、<code>安价副本：xxx</code>、<code>安价副本1：xxx</code></li>
               <li>类别写法：<code>安价人物：xxx</code>、<code>安价装备：</code>、<code>安价武器和道具</code> 等</li>
+              <li>加权：<code>（权重2）</code>、<code>权重+1</code> 计入基础权重；引用安价楼回复 <code>加权</code> 或写 <code>加权：选项名</code> 计入加权票</li>
               <li>自定义正则模式：第一个捕获组为安价内容</li>
               <li>楼主发布的 <code>抽中：xxx</code>、<code>安价结果：xxx</code> 等作为结果，而不是提交</li>
             </ul>
@@ -277,7 +279,8 @@
               <li>图片、表情代码；只有图片的“安价：”判为无效空内容</li>
               <li>讨论句：“我觉得没必要安价……”“只能安价血统+步枪了”</li>
               <li>征集/统计通知：“安价角色池抽取”“安价强化统计楼”“开启安价：主题”</li>
-              <li>空内容与占位：<code>安价：？</code>、<code>待补充</code>、<code>占楼</code>，列入异常但不计数</li>
+              <li>空内容与占位：<code>安价：？</code>、<code>待补充</code>、<code>占楼</code>、<code>安价：权重2</code>，列入异常但不计数</li>
+              <li>加权票不会被当成名为“加权”的安价；未解析、重复或自加权的加权票单独列入异常</li>
             </ul>
           </div>
         </div>
@@ -285,6 +288,9 @@
           <div class="edge"><h4>重复提交</h4><p>同一参与者 + 同一项目默认只计首次，异常页标明“第几楼重复了第几楼”；可关闭去重保留全部。</p></div>
           <div class="edge"><h4>缺失楼层</h4><p>按页槽位比对，报告“缺失楼层号”；被抽或隐藏的楼层没有正文，不会假设计数为零。</p></div>
           <div class="edge"><h4>骰点与结果</h4><p>NGA 骰点值不随接口正文返回。“[dice] + 编号候选”记为候选池，等待明确的“抽中：xxx”，不猜测。</p></div>
+          <div class="edge"><h4>加权与自加权</h4><p>引用优先在引用楼内匹配；引用楼多项目未指明、无引用无对象或不在范围时列为未解析。自加权照常计权但单独提示，是否扣除按原帖规则决定。</p></div>
+          <div class="edge"><h4>近 N 天 / 近 N 小时</h4><p>以运行时刻向前滚动；未限楼层时从最新页向前读，覆盖范围起点即停；达到最大页数只保留最新页数并提示。与手动时间范围二选一。</p></div>
+          <div class="edge"><h4>小数权重与列表</h4><p>编号列表名额必须是整数：1.5 会四舍五入为 2 个名额并在界面与报告注明；总权重仍保留小数。</p></div>
           <div class="edge"><h4>访客与用户名</h4><p>访客或隐私设置下 NGA 可能隐藏用户名，参与者显示为 UID 并给出说明；登录后重新统计即可。</p></div>
         </div>
       </section>
@@ -307,14 +313,17 @@
           <div class="doc-card">
             <h3>命令行示例</h3>
             <p>需要 Node.js 20+，无需登录；在仓库根目录运行构建产物即可生成同口径报告。</p>
-<pre><span class="c"># 统计第 21–59 楼并写出 Markdown 报告</span>
-<span class="g">node</span> dist/nga-anjia-stats.cli.mjs -t 43408629 \
-  --floor-from 21 --floor-to 59 -f md -o report.md
+<pre><span class="c"># 近 7 天：直接输出可直接复制的编号列表</span>
+<span class="g">node</span> dist/nga-anjia-stats.cli.mjs -t 48067197 \
+  --recent-days 7 -f list
 
-<span class="c"># 按北京时间筛选并导出 CSV</span>
+<span class="c"># 加权帖：按时间展开权重名额的编号列表</span>
+<span class="g">node</span> dist/nga-anjia-stats.cli.mjs -t 46073217 \
+  --floor-from 1802 --floor-to 1860 -f list -o 安价列表.txt
+
+<span class="c"># 完整 Markdown 报告（含编号列表、权重与异常）</span>
 <span class="g">node</span> dist/nga-anjia-stats.cli.mjs -t 43408629 \
-  --from "2025-03-01 00:00" --to "2025-03-02 00:00" \
-  -f csv -o anjia.csv</pre>
+  --floor-from 21 --floor-to 59 -f md -o report.md</pre>
           </div>
         </div>
       </section>
@@ -323,11 +332,11 @@
 
   <footer>
     <div class="wrap footer-inner">
-      <div>NGA 安价统计 v1.0.0 · MIT License · 与 NGA 官方无关，请遵守论坛规则使用。</div>
+      <div>NGA 安价统计 v1.1.0 · MIT License · 与 NGA 官方无关，请遵守论坛规则使用。</div>
       <div class="footer-links">
         <a href="https://github.com/kvassjuice/nga-anjia-stats">GitHub</a>
         <a href="https://github.com/kvassjuice/nga-anjia-stats/issues">问题反馈</a>
-        <a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.0.0">v1.0.0 Release</a>
+        <a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.1.0">v1.1.0 Release</a>
       </div>
     </div>
   </footer>

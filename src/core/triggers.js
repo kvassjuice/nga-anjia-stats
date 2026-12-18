@@ -1,11 +1,16 @@
 import { AnjiaError } from './errors.js';
 import { MATCH_MODES, MAX_CONTENT_CHARS } from './constants.js';
 import { makeLabel, makeProjectKey, normalizeContentKey, normalizePlainText, stripLeadingListMarker, truncateText } from './text.js';
+import { describeWeightMarkers, parseWeightAnnotations } from './weights.js';
 
 const QUALIFIER_TOKEN = '第[一二三四五六七八九十百零〇两\\d]+(?:个|次|轮|条|项)?|自己的?|我的?|再|补充|追加|更正|修改|替换|长期|角色|人物|武学|强化(?:兑换)?|兑换|血统|技能|武器|装备|道具|魔法|器官|物品|设计|候选';
 const QUALIFIER_TOKEN_RE = new RegExp(`^(?:${QUALIFIER_TOKEN})\\s*`, 'u');
 const LIST_MARKER_START_RE = /^[-*•·]\s+/;
 const COLON_TRIGGER_RE = /安价[ \t]*[：:]/gu;
+// 带序号的槽位写法：“安价1：xxx”“安价 2：xxx”。单独出现的“安价1：加权”属加权票，在 weights.js 中先行剔除。
+const SLOT_TRIGGER_RE = /安价[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})[ \t]*[：:]/gu;
+// 带“副本/池”等槽位名的写法（真实帖子常见）：“安价副本：xxx”“安价副本1：xxx”“安价副本2：xxx”。
+const COPY_TRIGGER_RE = /安价[ \t]*副本[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})?[ \t]*[：:]/gu;
 
 const CATEGORY_WORDS = [
   '武器', '装备', '道具', '人物', '角色', '强化', '兑换', '魔法', '器官', '技能',
@@ -123,6 +128,19 @@ function detectLineTriggers(line, allowCategory) {
       });
     }
   }
+  for (const triggerRe of [SLOT_TRIGGER_RE, COPY_TRIGGER_RE]) {
+    triggerRe.lastIndex = 0;
+    while ((m = triggerRe.exec(line))) {
+      if (isAllowedQualifierPrefix(line.slice(0, m.index))) {
+        triggers.push({
+          startCol: m.index,
+          contentCol: m.index + m[0].length,
+          kind: 'slot',
+          inline: line.slice(m.index + m[0].length),
+        });
+      }
+    }
+  }
   if (allowCategory) {
     const category = parseCategoryTrigger(line);
     if (category) triggers.push(category);
@@ -148,8 +166,9 @@ export function classifyContent(content) {
   return { valid: true, reason: null, content: cleaned };
 }
 
-function buildItem(content, meta, mode) {
+function buildItem(content, meta, mode, weightInfo = null) {
   const label = makeLabel(content);
+  const weight = weightInfo && Number.isFinite(weightInfo.weight) ? weightInfo.weight : 1;
   return {
     ...meta,
     content,
@@ -157,7 +176,28 @@ function buildItem(content, meta, mode) {
     key: makeProjectKey(content),
     labelKey: normalizeContentKey(label),
     mode,
+    weight,
+    weightMarkers: weightInfo ? weightInfo.markers.map((m) => m.raw) : [],
+    weightSource: weightInfo ? describeWeightMarkers(weightInfo.markers) : '',
   };
+}
+
+/** 清洗触发内容 → 拆出权重标注 → 校验并生成项目 / 无效占位记录。 */
+function pushExtracted(rawContent, meta, mode, { items, invalid, allowWeights = true }) {
+  const original = cleanBlockContent(rawContent);
+  const stripped = allowWeights
+    ? parseWeightAnnotations(original)
+    : { content: original, weight: 1, changed: false, markers: [] };
+  const content = stripped.changed ? stripped.content : original;
+  let verdict = classifyContent(content);
+  if (!verdict.valid && stripped.changed && !content) {
+    verdict = { valid: false, reason: '仅包含权重标记' };
+  }
+  if (verdict.valid) {
+    items.push(buildItem(verdict.content, meta, mode, stripped.changed ? stripped : null));
+  } else {
+    invalid.push({ ...meta, content: original, reason: verdict.reason });
+  }
 }
 
 /**
@@ -174,6 +214,7 @@ export function extractAnjiaFromText(text, options = {}) {
     throw new AnjiaError('INVALID_CONFIG', `未知的匹配模式“${matchMode}”。`, { field: 'matchMode' });
   }
   const source = String(text ?? '');
+  const allowWeights = options.weighting !== false;
   const items = [];
   const invalid = [];
 
@@ -189,14 +230,8 @@ export function extractAnjiaFromText(text, options = {}) {
         continue;
       }
       const rawContent = match.length > 1 && match[1] !== undefined ? match[1] : match[0];
-      const content = cleanBlockContent(rawContent);
       const meta = { trigger: 'custom', line: null, rawLength: match[0].length };
-      const verdict = classifyContent(content);
-      if (verdict.valid) {
-        items.push(buildItem(verdict.content, meta, matchMode));
-      } else {
-        invalid.push({ ...meta, content, reason: verdict.reason });
-      }
+      pushExtracted(rawContent, meta, matchMode, { items, invalid, allowWeights });
     }
     return { items, invalid, matchedCount: items.length + invalid.length, pattern: display };
   }
@@ -222,14 +257,8 @@ export function extractAnjiaFromText(text, options = {}) {
     const following = [];
     for (let j = trigger.line + 1; j <= followingEnd; j += 1) following.push(lines[j]);
     const rawBlock = [inline, ...following].join('\n').replace(/^\n+/, '');
-    const content = cleanBlockContent(rawBlock);
     const meta = { trigger: trigger.kind, line: trigger.line, rawLength: rawBlock.length };
-    const verdict = classifyContent(content);
-    if (verdict.valid) {
-      items.push(buildItem(verdict.content, meta, matchMode));
-    } else {
-      invalid.push({ ...meta, content, reason: verdict.reason });
-    }
+    pushExtracted(rawBlock, meta, matchMode, { items, invalid, allowWeights });
   }
 
   return { items, invalid, matchedCount: items.length + invalid.length };

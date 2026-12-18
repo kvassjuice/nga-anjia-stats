@@ -19,7 +19,7 @@ export const USERSCRIPT_HEADER = `// ==UserScript==
 // @name:en      NGA Anjia Stats
 // @namespace    ${repo}
 // @version      ${version}
-// @description  统计 NGA 帖子内的“安价”回复：按楼层/时间筛选，汇总参与者、安价项目、次数与结果，处理重复、无效与缺失信息，支持 Markdown / CSV / JSON 导出。
+// @description  统计 NGA 帖子内的安价：按楼层/时间/近 N 天小时筛选，生成可直接复制的编号列表，识别加权安价与结果，汇总参与者、项目/次数/权重，处理重复、无效与缺失信息，支持 Markdown / CSV / JSON 导出。
 // @author       kvassjuice
 // @license      MIT
 // @homepageURL  ${repo}

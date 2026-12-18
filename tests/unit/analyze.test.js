@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { analyzeThread } from '../../src/core/analyze.js';
 import { parseQueryInput } from '../../src/core/url.js';
 import { AnjiaError } from '../../src/core/errors.js';
+import { VERSION } from '../../src/core/constants.js';
 import {
   analyzeSample,
   bj,
@@ -16,7 +17,7 @@ import { getSamplePages, SAMPLE_TID } from '../fixtures/sample-thread.js';
 test('样本帖全量统计：参与者、项目、结果与异常口径一致', async () => {
   const { report, client } = await analyzeSample();
   assert.deepEqual(client.calls, [1, 2, 3, 4]);
-  assert.equal(report.meta.generator, 'NGA 安价统计 v1.0.0');
+  assert.equal(report.meta.generator, `NGA 安价统计 v${VERSION}`);
   assert.equal(report.meta.generatedAt, '2026-12-18T21:30:00+08:00');
   assert.equal(report.meta.thread.tid, SAMPLE_TID);
   assert.equal(report.meta.thread.authorName, '导游阿青');

@@ -20,6 +20,8 @@ import {
 import { extractAnjiaFromText } from './triggers.js';
 import { extractResultEvents, textsMatch } from './results.js';
 import { resolveAuthor, toIntegerOrNull } from './thread.js';
+import { extractQuoteInfo, extractWeightVoteLines, roundWeight } from './weights.js';
+import { buildSlotList } from './listing.js';
 
 function throwIfAborted(signal) {
   if (signal && signal.aborted) {
@@ -98,6 +100,15 @@ function pageMinTimestamp(page) {
   return min;
 }
 
+function pageMaxTimestamp(page) {
+  let max = null;
+  for (const row of page.rows || []) {
+    const ts = extractPostTimestamp(row);
+    if (ts !== null && (max === null || ts > max)) max = ts;
+  }
+  return max;
+}
+
 function compareNullableNumber(a, b, nullLast = true) {
   if (a === b) return 0;
   if (a === null || a === undefined) return nullLast ? 1 : -1;
@@ -155,9 +166,23 @@ export async function analyzeThread({
   const tid = Number(query.tid);
   const floorFrom = query.floorFrom ?? null;
   const floorTo = query.floorTo ?? null;
-  const timeFrom = query.timeFrom ?? null;
-  const timeTo = query.timeTo ?? null;
-  const normalizedQuery = { ...query, tid, floorFrom, floorTo, timeFrom, timeTo };
+  const recent = query.recent && Number.isInteger(query.recent.value) && query.recent.value > 0
+    ? { value: query.recent.value, unit: query.recent.unit === 'hour' ? 'hour' : 'day' }
+    : null;
+  let timeFrom = query.timeFrom ?? null;
+  let timeTo = query.timeTo ?? null;
+  if (recent) {
+    if (timeFrom !== null || timeTo !== null) {
+      throw new AnjiaError('INVALID_INPUT', '手动时间范围与“近 N 天/小时”只能二选一，请清空其中一项。', { field: 'recent' });
+    }
+    // 以统计时刻为基准向前滚动计算：[now - N 单位, now]
+    const nowInput = now instanceof Date ? now : new Date(now);
+    const nowSec = Math.floor((Number.isNaN(nowInput.getTime()) ? Date.now() : nowInput.getTime()) / 1000);
+    timeTo = nowSec;
+    timeFrom = nowSec - recent.value * (recent.unit === 'hour' ? 3600 : 86400);
+  }
+  const recentLabel = recent ? (recent.unit === 'day' ? `近 ${recent.value} 天` : `近 ${recent.value} 小时`) : '';
+  const normalizedQuery = { ...query, tid, floorFrom, floorTo, timeFrom, timeTo, recent };
   if (floorFrom !== null && floorTo !== null && floorFrom > floorTo) {
     throw new AnjiaError('INVALID_INPUT', '起始楼层不能大于结束楼层。', { field: 'floorFrom' });
   }
@@ -192,6 +217,9 @@ export async function analyzeThread({
   let effectiveFloorTo = floorTo === null ? maxFloor : Math.min(floorTo, maxFloor);
   let outOfRange = null;
   let floorClamped = null;
+  let pageLimitReached = false;
+  // “近 N 天/小时”且未限定楼层：从最新页向前读取，覆盖到范围起点后立即停止（不必扫描整帖）
+  const scanNewestFirst = Boolean(recent) && !floorActive;
   if (floorActive && floorFrom !== null && floorFrom > maxFloor) {
     outOfRange = {
       floorFrom,
@@ -200,6 +228,15 @@ export async function analyzeThread({
       maxFloorCount: maxFloor + 1,
       message: `起始楼层 ${floorFrom} 超出帖子范围（本帖楼层为 0–${maxFloor}，共 ${maxFloor + 1} 层）。`,
     };
+  } else if (scanNewestFirst) {
+    const allPages = range(1, totalPages);
+    if (allPages.length > config.maxPages) {
+      pageLimitReached = true;
+      pagesToScan = allPages.slice(allPages.length - config.maxPages); // 保留最新的 maxPages 页
+    } else {
+      pagesToScan = allPages;
+    }
+    pagesToScan = pagesToScan.slice().reverse(); // 最新页在前
   } else {
     if (floorActive) {
       if (floorTo !== null && floorTo > maxFloor) {
@@ -213,7 +250,7 @@ export async function analyzeThread({
     }
   }
 
-  if (pagesToScan.length > config.maxPages) {
+  if (!scanNewestFirst && pagesToScan.length > config.maxPages) {
     throw new AnjiaError(
       'MAX_PAGES',
       `本次范围需要读取 ${pagesToScan.length} 页，超过最大页数上限 ${config.maxPages}。请缩小楼层/时间范围，或在高级设置中提高“最大页数”。`,
@@ -221,19 +258,86 @@ export async function analyzeThread({
     );
   }
 
-  // 2. 读取页面（每批 2 页，客户端内置请求间隔；时间上限可提前停止）
+  // 2. 读取页面（每批 2 页，客户端内置请求间隔；时间上限/近期范围可提前停止）
   let pagesFetched = 1;
   const usedPages = [];
   let stoppedByTime = false;
-  const earlyStopOnTime = timeTo !== null && !floorActive;
+  const earlyStopOnTime = !recent && timeTo !== null && !floorActive;
+  const progressTotal = Math.max(1, pagesToScan.length);
 
   const acceptPageForTime = (page) => {
     if (!earlyStopOnTime) return true;
     const minTs = pageMinTimestamp(page);
     return !(minTs !== null && minTs > timeTo);
   };
+  const acceptPageForRecent = (page) => {
+    const maxTs = pageMaxTimestamp(page);
+    return !(maxTs !== null && maxTs < timeFrom);
+  };
+  const validatePage = (page, pageNo) => {
+    if (!page || !page.thread || !Array.isArray(page.rows)) {
+      throw new AnjiaError('PARSE_ERROR', `第 ${pageNo} 页数据格式不正确。`, { page: pageNo });
+    }
+    if (page.thread.tid !== undefined && Number(page.thread.tid) !== tid) {
+      throw new AnjiaError('PARSE_ERROR', `第 ${pageNo} 页返回了其他帖子的数据。`, { page: pageNo });
+    }
+  };
+  const fetchBatch = async (batch) => {
+    throwIfAborted(signal);
+    const child = new AbortController();
+    const onAbort = () => child.abort();
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await Promise.all(batch.map((p) => Promise.resolve().then(() => client.getPage(tid, p, { signal: child.signal }))));
+    } catch (error) {
+      child.abort();
+      if (signal && signal.aborted) throw new AnjiaError('ABORTED', '已取消本次统计。');
+      throw error;
+    } finally {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+  };
 
-  if (!outOfRange && pagesToScan.length > 0) {
+  if (!outOfRange && pagesToScan.length > 0 && scanNewestFirst) {
+    // 从最新页向前读取；遇到整页都早于范围起点的页即停止
+    const includesPage1 = pagesToScan.includes(1);
+    const queue = pagesToScan.filter((p) => p !== 1);
+    const batchSize = 2;
+    for (let i = 0; i < queue.length && !stoppedByTime; i += batchSize) {
+      const batch = queue.slice(i, i + batchSize);
+      const shownEnd = batch[batch.length - 1];
+      safeNotify(onProgress, {
+        phase: 'fetch',
+        current: usedPages.length,
+        total: progressTotal,
+        message: `正在从最新楼层向前读取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ''} 页（已扫描 ${usedPages.length}/${progressTotal} 页）…`,
+      });
+      const fetched = await fetchBatch(batch);
+      pagesFetched += fetched.length;
+      for (let k = 0; k < fetched.length; k += 1) {
+        const page = fetched[k];
+        validatePage(page, batch[k]);
+        if (!acceptPageForRecent(page)) {
+          stoppedByTime = true;
+          break;
+        }
+        usedPages.push({ ...page, requestedPage: batch[k] });
+      }
+      safeNotify(onProgress, {
+        phase: 'fetch',
+        current: usedPages.length,
+        total: progressTotal,
+        message: stoppedByTime
+          ? `已获取 ${pagesFetched} 页，已覆盖${recentLabel}范围，提前停止。`
+          : `已获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ''} 页（已扫描 ${usedPages.length}/${progressTotal} 页）。`,
+      });
+    }
+    if (!stoppedByTime && includesPage1) {
+      if (acceptPageForRecent(firstPage)) usedPages.push({ ...firstPage, requestedPage: 1 });
+      else stoppedByTime = true;
+    }
+    usedPages.sort((a, b) => a.requestedPage - b.requestedPage);
+  } else if (!outOfRange && pagesToScan.length > 0) {
     const includesPage1 = pagesToScan.includes(1);
     if (includesPage1) {
       if (acceptPageForTime(firstPage)) usedPages.push({ ...firstPage, requestedPage: 1 });
@@ -242,37 +346,19 @@ export async function analyzeThread({
     const queue = pagesToScan.filter((p) => p !== 1);
     const batchSize = 2;
     for (let i = 0; i < queue.length && !stoppedByTime; i += batchSize) {
-      throwIfAborted(signal);
       const batch = queue.slice(i, i + batchSize);
       const shownEnd = batch[batch.length - 1];
       safeNotify(onProgress, {
         phase: 'fetch',
         current: usedPages.length,
-        total: pagesToScan.length,
-        message: `正在获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ''} 页（已扫描 ${usedPages.length}/${pagesToScan.length} 页）…`,
+        total: progressTotal,
+        message: `正在获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ''} 页（已扫描 ${usedPages.length}/${progressTotal} 页）…`,
       });
-      const child = new AbortController();
-      const onAbort = () => child.abort();
-      if (signal) signal.addEventListener('abort', onAbort, { once: true });
-      let fetched;
-      try {
-        fetched = await Promise.all(batch.map((p) => Promise.resolve().then(() => client.getPage(tid, p, { signal: child.signal }))));
-      } catch (error) {
-        child.abort();
-        if (signal && signal.aborted) throw new AnjiaError('ABORTED', '已取消本次统计。');
-        throw error;
-      } finally {
-        if (signal) signal.removeEventListener('abort', onAbort);
-      }
+      const fetched = await fetchBatch(batch);
       pagesFetched += fetched.length;
       for (let k = 0; k < fetched.length; k += 1) {
         const page = fetched[k];
-        if (!page || !page.thread || !Array.isArray(page.rows)) {
-          throw new AnjiaError('PARSE_ERROR', `第 ${batch[k]} 页数据格式不正确。`, { page: batch[k] });
-        }
-        if (page.thread.tid !== undefined && Number(page.thread.tid) !== tid) {
-          throw new AnjiaError('PARSE_ERROR', `第 ${batch[k]} 页返回了其他帖子的数据。`, { page: batch[k] });
-        }
+        validatePage(page, batch[k]);
         if (!acceptPageForTime(page)) {
           stoppedByTime = true;
           break;
@@ -282,14 +368,11 @@ export async function analyzeThread({
       safeNotify(onProgress, {
         phase: 'fetch',
         current: usedPages.length,
-        total: pagesToScan.length,
+        total: progressTotal,
         message: stoppedByTime
           ? `已获取 ${pagesFetched} 页，达到时间上限，提前停止。`
-          : `已获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ''} 页（已扫描 ${usedPages.length}/${pagesToScan.length} 页）。`,
+          : `已获取第 ${batch[0]}${batch.length > 1 ? `–${shownEnd}` : ''} 页（已扫描 ${usedPages.length}/${progressTotal} 页）。`,
       });
-    }
-    if (!usedPages.length && !stoppedByTime) {
-      // 仅当地址页被楼层范围排除时会出现；属于正常情况
     }
   }
 
@@ -400,12 +483,15 @@ export async function analyzeThread({
     missingFloor: [],
     missingAuthor: [],
     resultHints: [],
+    unresolvedWeightVotes: [],
+    duplicateWeightVotes: [],
+    selfWeightVotes: [],
     outOfRange,
     floorClamped,
     notes: [],
   };
 
-  const triggerOptions = { matchMode: config.matchMode, customPattern: config.customPattern };
+  const triggerOptions = { matchMode: config.matchMode, customPattern: config.customPattern, weighting: config.weighting };
 
   // 被筛选条件跳过、但确实含有安价痕迹的“缺失信息”记录
   for (const record of missingFloorCandidates) {
@@ -448,6 +534,9 @@ export async function analyzeThread({
   const validSubmissions = [];
   const firstByDedupeKey = new Map();
   const resultEvents = [];
+  const pendingWeightVotes = [];
+  const weightVotePostKeys = new Set();
+  let skippedWeightVoteCount = 0;
   let processed = 0;
 
   function enrichEvent(event, record, author) {
@@ -571,9 +660,45 @@ export async function analyzeThread({
 
     if (settlementPost || !cleaned) continue;
 
+    // 先识别并剔除“加权票”行（如“加权”“安价1：加权”“加权：xxx”），剩余正文再提取安价
+    let bodyText = cleaned;
+    if (cleaned.includes('加权')) {
+      const voteInfo = extractWeightVoteLines(cleaned);
+      if (voteInfo.votes.length) {
+        if (config.weighting) {
+          const quote = extractQuoteInfo(record.rawContent);
+          const postKey = record.pid !== null ? `pid:${record.pid}` : `slot:${record.page}:${record.rowIndex}`;
+          for (const vote of voteInfo.votes) {
+            pendingWeightVotes.push({
+              floor: record.lou,
+              pid: record.pid,
+              page: record.page,
+              postTs: record.postTs,
+              timeText: record.timeText,
+              participantKey: author.participantKey,
+              participantName: author.name,
+              uid: author.uid,
+              isHost: author.isHost,
+              nameUnresolved: author.nameUnresolved,
+              targetText: vote.targetText,
+              weight: vote.weight,
+              rawLine: vote.raw,
+              quote,
+              postKey,
+            });
+            weightVotePostKeys.add(postKey);
+          }
+        } else {
+          skippedWeightVoteCount += voteInfo.votes.length;
+        }
+        bodyText = voteInfo.remainingText;
+      }
+    }
+    if (!bodyText) continue;
+
     let extracted;
     try {
-      extracted = extractAnjiaFromText(cleaned, triggerOptions);
+      extracted = extractAnjiaFromText(bodyText, triggerOptions);
     } catch (error) {
       throw toAnjiaError(error);
     }
@@ -614,6 +739,9 @@ export async function analyzeThread({
         content: item.content,
         label: item.label,
         itemKey: item.key,
+        weight: item.weight,
+        weightMarkers: item.weightMarkers || [],
+        weightSource: item.weightSource || '',
         order: record.order * 1000 + validSubmissions.length,
       };
       const dedupeKey = `${author.participantKey}\u0000${item.key}`;
@@ -658,9 +786,15 @@ export async function analyzeThread({
         label: entry.label,
         content: entry.content,
         count: 0,
+        baseWeight: 0,
+        weightBonus: 0,
+        weight: 0,
+        weightShare: 0,
+        weightShareText: '0.0%',
         firstFloor: entry.floor,
         firstPostTs: entry.postTs,
         submissions: [],
+        weightVotes: [],
         won: false,
         winnerFloors: [],
       };
@@ -677,6 +811,9 @@ export async function analyzeThread({
       participantName: entry.participantName,
       uid: entry.uid,
       isHost: entry.isHost,
+      weight: entry.weight ?? 1,
+      weightMarkers: entry.weightMarkers || [],
+      weightSource: entry.weightSource || '',
     });
     if (compareNullableNumber(entry.floor, item.firstFloor, false) < 0 || item.firstFloor === null) {
       item.firstFloor = entry.floor;
@@ -684,11 +821,169 @@ export async function analyzeThread({
     }
   }
   const items = Array.from(itemMap.values());
-  items.sort((a, b) => b.count - a.count
+
+  // 5b. 关联加权票：引用原安价楼优先；没有可用引用时按“加权：xxx / xxx加权”的项目名或内容文本匹配
+  const validByPid = new Map();
+  for (const entry of validSubmissions) {
+    if (entry.pid === null) continue;
+    if (!validByPid.has(entry.pid)) validByPid.set(entry.pid, []);
+    validByPid.get(entry.pid).push(entry);
+  }
+  const uniqueEntities = (list) => {
+    const seen = new Set();
+    const out = [];
+    for (const e of list) {
+      if (!seen.has(e.itemKey)) {
+        seen.add(e.itemKey);
+        out.push(e);
+      }
+    }
+    return out;
+  };
+  const findByText = (text, pool) => {
+    const norm = normalizeContentKey(text);
+    if (!norm) return [];
+    const exact = pool.filter((e) => e.itemKey === norm || normalizeContentKey(e.label) === norm);
+    if (exact.length) return uniqueEntities(exact);
+    return uniqueEntities(pool.filter((e) => textsMatch(text, e.label) || textsMatch(text, e.content)));
+  };
+
+  const appliedWeightVotes = [];
+  const duplicateWeightVotes = [];
+  const unresolvedWeightVotes = [];
+  const voteFirstSeen = new Map();
+  for (const vote of pendingWeightVotes) {
+    const quoted = vote.quote && vote.quote.pid ? (validByPid.get(vote.quote.pid) || []) : [];
+    const targetText = vote.targetText;
+    let matches = [];
+    let unresolvedReason = null;
+    if (targetText) {
+      if (quoted.length) {
+        matches = findByText(targetText, quoted);
+        if (!matches.length) unresolvedReason = `引用回复中没有找到与“${targetText}”匹配的安价`;
+      } else {
+        matches = findByText(targetText, validSubmissions);
+        if (!matches.length) {
+          unresolvedReason = vote.quote && vote.quote.pid
+            ? `引用的回复不在本次统计范围内或不是安价楼，且未找到与“${targetText}”匹配的安价项目`
+            : `未找到与“${targetText}”匹配的安价项目`;
+        }
+      }
+    } else if (quoted.length) {
+      matches = uniqueEntities(quoted);
+    } else if (vote.quote && vote.quote.pid) {
+      unresolvedReason = '引用的回复不在本次统计范围内、已缺失或不是安价楼，无法定位加权对象';
+    } else {
+      unresolvedReason = '未指明加权对象（需要引用原安价楼，或写明“加权：选项名”）';
+    }
+    if (!unresolvedReason && !matches.length) unresolvedReason = '未找到可加权的安价项目';
+    if (!unresolvedReason && matches.length > 1) {
+      const labels = matches.slice(0, 4).map((e) => e.label).join('、');
+      unresolvedReason = `匹配到多个安价项目（${labels}），无法唯一确定加权对象`;
+    }
+    if (unresolvedReason) {
+      unresolvedWeightVotes.push({
+        floor: vote.floor,
+        pid: vote.pid,
+        page: vote.page,
+        postTs: vote.postTs,
+        timeText: vote.timeText,
+        participantName: vote.participantName,
+        uid: vote.uid,
+        targetText: targetText || '',
+        weight: vote.weight,
+        quotePid: vote.quote?.pid ?? null,
+        rawLine: vote.rawLine,
+        reason: unresolvedReason,
+      });
+      continue;
+    }
+    const targetItem = itemMap.get(matches[0].itemKey);
+    if (!targetItem) continue;
+
+    const selfWeight = targetItem.submissions.some((s) => s.participantKey === vote.participantKey);
+    const dedupeKey = `${vote.participantKey}\u0000${targetItem.key}`;
+    const first = voteFirstSeen.get(dedupeKey);
+    if (first) {
+      duplicateWeightVotes.push({
+        floor: vote.floor,
+        pid: vote.pid,
+        page: vote.page,
+        postTs: vote.postTs,
+        timeText: vote.timeText,
+        participantKey: vote.participantKey,
+        participantName: vote.participantName,
+        uid: vote.uid,
+        itemKey: targetItem.key,
+        itemLabel: targetItem.label,
+        weight: vote.weight,
+        duplicateOfFloor: first.floor,
+        duplicateOfPid: first.pid,
+        duplicateOfTimeText: first.timeText,
+        dropped: config.dedupe,
+        selfWeight,
+      });
+      if (config.dedupe) continue;
+    } else {
+      voteFirstSeen.set(dedupeKey, vote);
+    }
+    const record = {
+      floor: vote.floor,
+      pid: vote.pid,
+      page: vote.page,
+      postTs: vote.postTs,
+      timeText: vote.timeText,
+      participantKey: vote.participantKey,
+      participantName: vote.participantName,
+      uid: vote.uid,
+      isHost: vote.isHost,
+      nameUnresolved: vote.nameUnresolved,
+      weight: vote.weight,
+      targetText: targetText || '',
+      rawLine: vote.rawLine,
+      quotePid: vote.quote?.pid ?? null,
+      selfWeight,
+      isDuplicate: Boolean(first),
+      duplicateOfFloor: first?.floor ?? null,
+    };
+    targetItem.weightVotes.push(record);
+    targetItem.weightBonus = roundWeight(targetItem.weightBonus + vote.weight);
+    appliedWeightVotes.push({ ...record, itemKey: targetItem.key, itemLabel: targetItem.label });
+    if (selfWeight) {
+      anomalies.selfWeightVotes.push({
+        floor: vote.floor,
+        pid: vote.pid,
+        page: vote.page,
+        postTs: vote.postTs,
+        timeText: vote.timeText,
+        participantName: vote.participantName,
+        uid: vote.uid,
+        weight: vote.weight,
+        itemKey: targetItem.key,
+        itemLabel: targetItem.label,
+        targetFloor: targetItem.submissions[0]?.floor ?? null,
+        dropped: Boolean(first && config.dedupe),
+        rawLine: vote.rawLine,
+      });
+    }
+  }
+  anomalies.unresolvedWeightVotes = unresolvedWeightVotes;
+  anomalies.duplicateWeightVotes = duplicateWeightVotes;
+
+  for (const item of items) {
+    item.baseWeight = roundWeight(item.submissions.reduce((sum, s) => sum + (s.weight ?? 1), 0));
+    item.weight = roundWeight(item.baseWeight + item.weightBonus);
+  }
+  const totalWeight = roundWeight(items.reduce((sum, item) => sum + item.weight, 0));
+  // 有加权时按“总权重（基础权重 + 加权票）”排序；无加权时 weight === count，排序与旧版一致
+  items.sort((a, b) => b.weight - a.weight
+    || b.count - a.count
     || compareNullableNumber(a.firstFloor, b.firstFloor)
     || a.label.localeCompare(b.label, 'zh-Hans-CN'));
   items.forEach((item, idx) => {
     item.index = idx + 1;
+    item.weightShare = totalWeight > 0 ? item.weight / totalWeight : 0;
+    item.weightShareText = formatPercent(item.weight, totalWeight);
   });
   const itemByKey = new Map(items.map((item) => [item.key, item]));
 
@@ -701,10 +996,15 @@ export async function analyzeThread({
         itemLabel: item.label,
         itemContent: item.content,
         count: item.count,
+        weight: item.weight,
+        baseWeight: item.baseWeight,
+        weightBonus: item.weightBonus,
+        weightVotes: item.weightVotes.length,
         submissions: item.submissions.map((s) => ({
           floor: s.floor,
           participantName: s.participantName,
           uid: s.uid,
+          weight: s.weight ?? 1,
         })),
       }));
       winner.matched = matches.length > 0;
@@ -739,6 +1039,8 @@ export async function analyzeThread({
         duplicateCount: 0,
         duplicateDroppedCount: 0,
         invalidCount: 0,
+        weightGivenCount: 0,
+        weightGivenTotal: 0,
       };
       participantMap.set(entry.participantKey, p);
     }
@@ -768,6 +1070,8 @@ export async function analyzeThread({
       postTs: entry.postTs,
       timeText: entry.timeText,
       won: Boolean(item && item.won),
+      weight: entry.weight ?? 1,
+      itemWeight: item ? item.weight : (entry.weight ?? 1),
     });
   }
   for (const dup of anomalies.duplicateSubmissions) {
@@ -792,6 +1096,60 @@ export async function analyzeThread({
     p.items.sort((a, b) => compareNullableNumber(a.floor, b.floor));
   });
 
+  // 7b. 加权投票者汇总（含只投票未提交安价者）
+  const weightGivenByParticipant = new Map();
+  const weightVoterMap = new Map();
+  const weightVoters = [];
+  for (const item of items) {
+    for (const vote of item.weightVotes) {
+      const given = weightGivenByParticipant.get(vote.participantKey) || { count: 0, total: 0 };
+      given.count += 1;
+      given.total = roundWeight(given.total + vote.weight);
+      weightGivenByParticipant.set(vote.participantKey, given);
+
+      let voter = weightVoterMap.get(vote.participantKey);
+      if (!voter) {
+        voter = {
+          participantKey: vote.participantKey,
+          uid: vote.uid,
+          name: vote.participantName,
+          isHost: vote.isHost,
+          isSubmitter: participantMap.has(vote.participantKey),
+          count: 0,
+          weightTotal: 0,
+          votes: [],
+        };
+        weightVoterMap.set(vote.participantKey, voter);
+        weightVoters.push(voter);
+      }
+      voter.count += 1;
+      voter.weightTotal = roundWeight(voter.weightTotal + vote.weight);
+      voter.votes.push({
+        floor: vote.floor,
+        pid: vote.pid,
+        page: vote.page,
+        timeText: vote.timeText,
+        weight: vote.weight,
+        itemKey: item.key,
+        itemIndex: item.index,
+        itemLabel: item.label,
+        selfWeight: vote.selfWeight,
+        isDuplicate: vote.isDuplicate,
+        duplicateOfFloor: vote.duplicateOfFloor,
+      });
+    }
+  }
+  for (const p of participants) {
+    const given = weightGivenByParticipant.get(p.key);
+    if (given) {
+      p.weightGivenCount = given.count;
+      p.weightGivenTotal = given.total;
+    }
+  }
+  weightVoters.sort((a, b) => b.weightTotal - a.weightTotal
+    || b.count - a.count
+    || a.name.localeCompare(b.name, 'zh-Hans-CN'));
+
   // 8. 明细输出
   const submissions = validSubmissions
     .slice()
@@ -815,8 +1173,24 @@ export async function analyzeThread({
         won: Boolean(item && item.won),
         isDuplicate: entry.isDuplicate,
         duplicateOfFloor: entry.duplicateOfFloor,
+        weight: entry.weight ?? 1,
+        weightSource: entry.weightSource || '',
+        weightMarkers: entry.weightMarkers || [],
+        itemWeight: item ? item.weight : (entry.weight ?? 1),
+        itemBaseWeight: item ? item.baseWeight : (entry.weight ?? 1),
+        itemWeightBonus: item ? item.weightBonus : 0,
+        itemWeightVotes: item ? item.weightVotes.map((v) => ({
+          floor: v.floor,
+          pid: v.pid,
+          participantName: v.participantName,
+          weight: v.weight,
+          selfWeight: v.selfWeight,
+        })) : [],
       };
     });
+
+  // 8b. 按时间顺序的编号列表（加权按权重展开为多个名额，可直接复制）
+  const slotList = buildSlotList({ items, submissions });
 
   // 9. 元信息、统计与说明
   const unresolvedParticipantCount = participants.filter((p) => p.nameUnresolved).length;
@@ -827,9 +1201,14 @@ export async function analyzeThread({
     anomalies.notes.push('未能识别楼主 UID，本次没有识别结果楼。请在高级设置中填写楼主 UID，或将“结果识别范围”改为“所有回复”。');
   }
   if (stoppedByTime) {
-    anomalies.notes.push(`触发时间上限提前停止：只扫描了前 ${usedPages.length} 页，后续页面未读取。`);
+    anomalies.notes.push(scanNewestFirst
+      ? `已按${recentLabel}从最新楼层向前扫描：覆盖到范围起点后提前停止，更早的页面未读取（共扫描 ${usedPages.length} 页）。`
+      : `触发时间上限提前停止：只扫描了前 ${usedPages.length} 页，后续页面未读取。`);
   } else if (!outOfRange && pagesToScan.length > 0 && usedPages.length === 0) {
-    anomalies.notes.push('按时间范围过滤后没有需要扫描的页面。');
+    anomalies.notes.push(scanNewestFirst ? `${recentLabel}内没有需要扫描的页面。` : '按时间范围过滤后没有需要扫描的页面。');
+  }
+  if (pageLimitReached && !stoppedByTime && scanNewestFirst) {
+    anomalies.notes.push(`已达到最大页数上限 ${config.maxPages}，只读取了最新的 ${config.maxPages} 页，更早的页面未读取；如需覆盖完整${recentLabel}范围，请提高“最大页数”或缩小近期范围。`);
   }
   if (floorClamped) {
     anomalies.notes.push(`结束楼层 ${floorClamped.requestedTo} 超出帖子范围，已自动截断为 ${floorClamped.appliedTo}。`);
@@ -839,6 +1218,12 @@ export async function analyzeThread({
   }
   if (outOfRange) {
     anomalies.notes.push(outOfRange.message);
+  }
+  if (config.weighting && anomalies.selfWeightVotes.length > 0) {
+    anomalies.notes.push(`有 ${anomalies.selfWeightVotes.length} 条加权票的投票者同时也是被加权项目的提交者（自加权），已照常计入权重；若原帖规则禁止自加权，请人工核对。`);
+  }
+  if (!config.weighting && skippedWeightVoteCount > 0) {
+    anomalies.notes.push(`已关闭加权解析：忽略了 ${skippedWeightVoteCount} 条“加权”楼，且未解析“权重”标注。`);
   }
 
   let actualFrom = null;
@@ -853,6 +1238,11 @@ export async function analyzeThread({
   const unresolvedResultCount = resultEvents.filter((e) => e.status === 'unresolved').length;
   const allWinners = resultEvents.flatMap((e) => e.winners || []);
   const matchedWinnerCount = allWinners.filter((w) => w.matched).length;
+  const weightedSubmissionCount = validSubmissions.filter((s) => (s.weight ?? 1) !== 1).length;
+  const baseWeightExtra = roundWeight(validSubmissions.reduce((sum, s) => sum + ((s.weight ?? 1) - 1), 0));
+  const weightBonusTotal = roundWeight(appliedWeightVotes.reduce((sum, v) => sum + v.weight, 0));
+  const weightVotesDropped = duplicateWeightVotes.filter((d) => d.dropped).length;
+  const weightingActive = Boolean(config.weighting && (weightedSubmissionCount > 0 || pendingWeightVotes.length > 0));
 
   const stats = {
     pagesFetched,
@@ -873,6 +1263,20 @@ export async function analyzeThread({
     unresolvedResultCount,
     winnerCount: allWinners.length,
     matchedWinnerCount,
+    weightingEnabled: config.weighting,
+    weightingActive,
+    weightedSubmissionCount,
+    baseWeightExtra,
+    weightVotePostCount: weightVotePostKeys.size,
+    weightVoteCount: pendingWeightVotes.length,
+    weightVotesApplied: appliedWeightVotes.length,
+    weightVotesDropped,
+    weightVotesUnresolved: unresolvedWeightVotes.length,
+    weightBonusTotal,
+    weightTotal: totalWeight,
+    weightVoterCount: weightVoters.length,
+    selfWeightVoteCount: anomalies.selfWeightVotes.length,
+    skippedWeightVoteCount,
     skipped,
   };
 
@@ -889,6 +1293,7 @@ export async function analyzeThread({
         floorTo,
         timeFrom,
         timeTo,
+        recent,
         scope,
       },
       thread: {
@@ -910,6 +1315,7 @@ export async function analyzeThread({
         hostUidsResolved: hostUids,
         resultAuthors: config.resultAuthors,
         dedupe: config.dedupe,
+        weighting: config.weighting,
         matchMode: config.matchMode,
         customPattern: config.matchMode === 'custom' ? config.customPattern : '',
         maxPages: config.maxPages,
@@ -920,6 +1326,8 @@ export async function analyzeThread({
         pagesScanned: usedPages.length,
         pagesUsed: usedPages.map((p) => p.requestedPage),
         stoppedByTime,
+        direction: scanNewestFirst ? 'newest-first' : 'oldest-first',
+        pageLimitReached: Boolean(pageLimitReached && !stoppedByTime && scanNewestFirst),
         totalPages,
         maxPages: config.maxPages,
       },
@@ -932,12 +1340,14 @@ export async function analyzeThread({
     },
     stats,
     participants,
+    weightVoters,
     items,
     results: resultEvents.map((event, idx) => ({
       id: `result-${idx + 1}`,
       ...event,
     })),
     submissions,
+    slotList,
     anomalies,
   };
   safeNotify(onProgress, {

@@ -100,3 +100,45 @@ test('真实帖 43408629：第 280–300 楼检测缺失楼层 288 并报告边�
   assert.equal(report.meta.scan.pagesUsed.join(','), '15,16');
   assert.ok(report.stats.scannedReplies + report.stats.missingFloorCount === 21);
 });
+
+test('真实帖 46073217：第 1802–1860 楼识别“安价副本N”槽位与引用/文本加权票', { skip }, async () => {
+  const client = createNodeClient({ requestDelayMs: 500, timeoutMs: 25000, retries: 2 });
+  const report = await analyzeThread({
+    client,
+    query: parseQueryInput({ thread: '46073217', floorFrom: '1802', floorTo: '1860' }),
+    config: { requestDelayMs: 500 },
+  });
+  assert.equal(report.meta.thread.tid, 46073217);
+  assert.equal(report.stats.pagesScanned, 4);
+  assert.ok(report.stats.validSubmissions >= 22);
+  assert.equal(report.stats.weightingActive, true);
+  assert.ok(report.stats.weightVoteCount >= 5);
+  assert.ok(report.stats.weightVotesApplied >= 5);
+  assert.equal(report.stats.weightVotesUnresolved, 0);
+  assert.ok(report.stats.weightBonusTotal >= 5);
+  assert.equal(report.stats.weightTotal, report.stats.validSubmissions + report.stats.baseWeightExtra + report.stats.weightBonusTotal);
+
+  // “安价副本1/2：” 槽位写法与普通“安价：”同样计入
+  const labels = report.submissions.map((s) => s.label);
+  assert.ok(labels.some((l) => l.includes('JOJO的奇妙冒险2')));
+  assert.ok(labels.some((l) => l.includes('明日方舟主线切尔诺伯格')));
+  assert.ok(labels.some((l) => l.includes('胆大党')));
+
+  // 5 条加权票：3 条纯加权楼（1826/1836/1837/1839 中的引用加权）+ 1 条文本加权（1859），全部落到对应项目
+  const byLabel = new Map(report.items.map((it) => [it.label, it]));
+  const find = (needle) => report.items.find((it) => it.label.includes(needle));
+  for (const needle of ['咒术回战', 'JOJO的奇妙冒险2', '明日方舟主线切尔诺伯格', '异形1', '忍者杀手》.新琦玉炎上']) {
+    const item = find(needle);
+    assert.ok(item, `未找到项目：${needle}`);
+    assert.ok(item.weight >= 2, `${needle} 应获得至少 +1 加权，实际权重 ${item.weight}`);
+    assert.ok(item.weightVotes.length >= 1, `${needle} 应有加权票记录`);
+    assert.equal(item.weight, item.baseWeight + item.weightBonus);
+  }
+  // 同帖“安价1：加权 + 安价2：新安价”混合写法：加权票命中引用楼，新安价另计
+  const jojo = find('JOJO的奇妙冒险2');
+  assert.equal(jojo.weightVotes.some((v) => v.floor === 1837), true);
+  const ninja = find('忍者杀手》.新琦玉炎上');
+  assert.equal(ninja.weightVotes.some((v) => v.floor === 1859), true);
+  assert.equal(report.anomalies.unresolvedWeightVotes.length, 0);
+  void byLabel;
+});

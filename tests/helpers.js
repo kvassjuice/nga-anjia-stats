@@ -2,6 +2,7 @@ import { AnjiaError } from '../src/core/errors.js';
 import { normalizeThreadPage } from '../src/core/thread.js';
 import { analyzeThread, parseQueryInput } from '../src/core/index.js';
 import { getSamplePages, SAMPLE_TID } from './fixtures/sample-thread.js';
+import { getWeightedPages, WEIGHTED_TID } from './fixtures/weighted-thread.js';
 
 /** 北京时间字符串 → Unix 秒 */
 export function bj(text) {
@@ -88,6 +89,17 @@ export async function analyzeSample({ query = {}, config = {}, client, now = SAM
   const report = await analyzeThread({
     client: mock,
     query: parseQueryInput({ thread: String(SAMPLE_TID), ...query }),
+    config,
+    now,
+  });
+  return { report, client: mock };
+}
+
+export async function analyzeWeightedSample({ query = {}, config = {}, client, now = SAMPLE_NOW } = {}) {
+  const mock = client || makeMockClient(getWeightedPages(), { tid: WEIGHTED_TID });
+  const report = await analyzeThread({
+    client: mock,
+    query: parseQueryInput({ thread: String(WEIGHTED_TID), ...query }),
     config,
     now,
   });

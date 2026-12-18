@@ -39,6 +39,7 @@ function toInteger(value, fallback, { min, max, field, label }) {
 export function normalizeRunConfig(raw = {}) {
   const includeOp = toBoolean(raw.includeOp, DEFAULT_CONFIG.includeOp, 'includeOp', '包含主楼');
   const dedupe = toBoolean(raw.dedupe, DEFAULT_CONFIG.dedupe, 'dedupe', '去重');
+  const weighting = toBoolean(raw.weighting, DEFAULT_CONFIG.weighting, 'weighting', '加权解析');
   const matchMode = raw.matchMode === undefined || raw.matchMode === null || raw.matchMode === ''
     ? DEFAULT_CONFIG.matchMode
     : String(raw.matchMode);
@@ -64,6 +65,7 @@ export function normalizeRunConfig(raw = {}) {
     hostUids,
     resultAuthors,
     dedupe,
+    weighting,
     matchMode,
     customPattern,
     maxPages: toInteger(raw.maxPages, DEFAULT_CONFIG.maxPages, {
@@ -88,10 +90,13 @@ export const FORM_DEFAULTS = Object.freeze({
   floorTo: '',
   timeFrom: '',
   timeTo: '',
+  recentValue: '',
+  recentUnit: 'day',
   includeOp: DEFAULT_CONFIG.includeOp,
   hostUid: '',
   resultAuthors: DEFAULT_CONFIG.resultAuthors,
   dedupe: DEFAULT_CONFIG.dedupe,
+  weighting: DEFAULT_CONFIG.weighting,
   matchMode: DEFAULT_CONFIG.matchMode,
   customPattern: '',
   maxPages: DEFAULT_CONFIG.maxPages,

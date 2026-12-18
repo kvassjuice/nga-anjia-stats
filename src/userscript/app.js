@@ -8,38 +8,33 @@ import {
   buildFloorUrl,
   countAnomalies,
   describeError,
+  formatWeight,
   normalizeRunConfig,
   parseQueryInput,
   renderCsv,
   renderJson,
   renderMarkdown,
+  renderSlotList,
   reportFileBase,
 } from '../core/index.js';
 import { createBrowserClient } from '../adapter/browser-client.js';
 import { STYLES } from './styles.js';
 
 const STORAGE_KEY = 'nga-anjia-stats.form.v1';
-const LAUNCHER_ICON = '<span class="aas-seal">安</span>';
 const SEARCH_ICON = '<span class="aas-btn-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg></span>';
 
 const TEMPLATE = `
 <button class="aas-launcher" id="aas-launcher" type="button" aria-label="打开 NGA 安价统计" title="NGA 安价统计">
-  ${LAUNCHER_ICON}<span class="aas-launcher-dot" aria-hidden="true"></span><span class="aas-launcher-text">安价统计</span>
+  <span class="aas-launcher-dot" aria-hidden="true"></span><span class="aas-launcher-text">安价统计</span>
 </button>
 <div class="aas-overlay" id="aas-overlay" hidden>
   <section class="aas-panel" id="aas-panel" role="dialog" aria-modal="true" aria-labelledby="aas-title" tabindex="-1">
     <header class="aas-header">
-      <div class="aas-brand">
-        <span class="aas-seal aas-seal-lg" aria-hidden="true">安</span>
-        <div>
-          <h1 id="aas-title">NGA 安价统计</h1>
-          <p>把散落在楼层里的安价，收拢成一份可核对的报告</p>
-        </div>
-      </div>
-      <div class="aas-header-actions">
+      <div class="aas-header-title">
+        <h1 id="aas-title">NGA 安价统计</h1>
         <span class="aas-version">v${VERSION}</span>
-        <button class="aas-icon-btn" id="aas-close" type="button" aria-label="关闭面板" title="关闭（Esc）">×</button>
       </div>
+      <button class="aas-icon-btn" id="aas-close" type="button" aria-label="关闭面板" title="关闭（Esc）">×</button>
     </header>
     <div class="aas-body" id="aas-body">
       <form class="aas-query" id="aas-form" novalidate autocomplete="off">
@@ -68,17 +63,26 @@ const TEMPLATE = `
               <span class="aas-range-dash" aria-hidden="true">—</span>
               <input id="aas-time-to" type="datetime-local" aria-label="结束时间（北京时间）" />
             </div>
+            <div class="aas-recent-row">
+              <span class="aas-recent-label">或统计近</span>
+              <input id="aas-recent-value" inputmode="numeric" type="text" placeholder="n" aria-label="近 N 天或小时" />
+              <select id="aas-recent-unit" aria-label="近期时间单位">
+                <option value="day">天</option>
+                <option value="hour">小时</option>
+              </select>
+              <span class="aas-recent-label">内发布的安价</span>
+            </div>
             <p class="aas-error" id="aas-time-error" hidden></p>
           </fieldset>
         </div>
         <details class="aas-advanced" id="aas-advanced">
-          <summary>高级设置 <span class="aas-summary-note">结果识别、去重、匹配规则、网络限制</span></summary>
+          <summary>高级设置 <span class="aas-summary-note">结果识别、去重、加权、匹配规则、网络</span></summary>
           <div class="aas-advanced-body">
             <div class="aas-adv-grid">
               <div class="aas-field">
                 <label for="aas-host-uid">楼主 / 结果发布者 UID</label>
                 <input id="aas-host-uid" type="text" inputmode="numeric" placeholder="留空自动识别帖子作者" />
-                <p class="aas-help">多个 UID 用逗号分隔；填写后将替换自动识别结果。</p>
+                <p class="aas-help">多个 UID 用逗号分隔；填写后替换自动识别结果。</p>
               </div>
               <div class="aas-field">
                 <label for="aas-result-authors">结果识别范围</label>
@@ -117,6 +121,7 @@ const TEMPLATE = `
             <div class="aas-check-row">
               <label class="aas-check"><input id="aas-include-op" type="checkbox" /><span>统计主楼（第 0 楼）发布的安价</span></label>
               <label class="aas-check"><input id="aas-dedupe" type="checkbox" /><span>同一参与者重复提交同一安价项目时只计一次</span></label>
+              <label class="aas-check"><input id="aas-weighting" type="checkbox" /><span>解析加权（“权重2 / 权重+1”标注与“加权”票）</span></label>
               <button type="button" class="aas-link-btn" id="aas-reset-advanced">恢复默认高级设置</button>
             </div>
           </div>
@@ -124,7 +129,7 @@ const TEMPLATE = `
         <div class="aas-actions">
           <button type="submit" class="aas-primary-btn" id="aas-start">${SEARCH_ICON}<span class="aas-btn-label">开始统计</span></button>
           <button type="button" class="aas-ghost-btn aas-cancel-btn" id="aas-cancel" hidden>取消本次统计</button>
-          <p class="aas-status" id="aas-status" role="status" aria-live="polite">输入帖子后开始统计；只读取帖子正文，不会修改或回复帖子。</p>
+          <p class="aas-status" id="aas-status" role="status" aria-live="polite">只读取帖子正文，不会修改或回复帖子。</p>
         </div>
         <div class="aas-progress" id="aas-progress" hidden>
           <div class="aas-progress-track" id="aas-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="aas-progress-bar" id="aas-progress-bar"></div></div>
@@ -133,30 +138,11 @@ const TEMPLATE = `
       </form>
       <div class="aas-message" id="aas-message" role="alert" hidden></div>
       <div class="aas-empty" id="aas-empty">
-        <section class="aas-empty-card">
-          <h2>三步得到一份可核对的报告</h2>
-          <ol class="aas-steps">
-            <li><div><strong>粘贴帖子地址或 TID</strong><br>当前页可点“使用当前帖”。支持 bbs.nga.cn、ngabbs.com、nga.178.com 等 NGA 域名。</div></li>
-            <li><div><strong>按需筛选</strong><br>填写楼层范围或时间范围（按 NGA 显示的北京时间）；需要时展开“高级设置”调整结果识别范围、去重与匹配模式。</div></li>
-            <li><div><strong>开始统计并导出</strong><br>查看参与者、安价项目、结果与异常清单，复制 Markdown 报告，或下载 Markdown / CSV / JSON。</div></li>
-          </ol>
-        </section>
-        <section class="aas-empty-card">
-          <h2>识别口径速览</h2>
-          <ul class="aas-rule-list">
-            <li><strong>会计入</strong>：<span class="aas-code">安价：内容</span>、<span class="aas-code">第一个安价：内容</span>、<span class="aas-code">强化安价：内容</span>、<span class="aas-code">安价人物/装备/道具</span> 等类别写法。</li>
-            <li><strong>不会计入</strong>：引用块和代码块里的文字、讨论性句子（如“我觉得没必要安价”）、空内容或占位符（如“安价：？”）。</li>
-            <li><strong>结果识别</strong>：<span class="aas-code">安价结果：xxx</span>、<span class="aas-code">抽中：xxx</span>、<span class="aas-code">最终抽中：xxx</span>；<span class="aas-code">[dice]</span> 加编号候选会记为候选池，不猜测骰点值。</li>
-            <li><strong>重复与缺失</strong>：同一参与者重复提交同一安价项目只计 1 次并列出重复来源；缺失楼层、缺失时间/作者与无效占位都会单独提示。</li>
-          </ul>
-        </section>
+        <p class="aas-empty-lead">粘贴 NGA 帖子地址或 TID，选择楼层或时间范围，开始统计。</p>
+        <p class="aas-empty-sub">支持 <span class="aas-code">安价：内容</span>、<span class="aas-code">安价人物：内容</span>、<span class="aas-code">安价副本1：内容</span> 等写法；自动去重、识别加权，并生成按时间顺序排列、可直接复制的编号列表。</p>
       </div>
       <div class="aas-results" id="aas-results" hidden></div>
     </div>
-    <footer class="aas-footer">
-      <span id="aas-footer-info">只读统计 · 数据仅在本机处理 · 时间均为北京时间</span>
-      <span>${PRODUCT_NAME} v${VERSION}</span>
-    </footer>
   </section>
 </div>`;
 
@@ -224,6 +210,8 @@ function sanitizeForm(raw) {
   if (!['host', 'all', 'none'].includes(out.resultAuthors)) out.resultAuthors = 'host';
   if (out.timeFrom && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(out.timeFrom)) out.timeFrom = '';
   if (out.timeTo && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(out.timeTo)) out.timeTo = '';
+  if (!['day', 'hour'].includes(out.recentUnit)) out.recentUnit = 'day';
+  if (out.recentValue && !/^\d+$/u.test(out.recentValue)) out.recentValue = '';
   return out;
 }
 
@@ -306,6 +294,8 @@ export function mountAnjiaStats(options = {}) {
   const floorError = $('#aas-floor-error');
   const timeFromInput = $('#aas-time-from');
   const timeToInput = $('#aas-time-to');
+  const recentValueInput = $('#aas-recent-value');
+  const recentUnitSelect = $('#aas-recent-unit');
   const timeError = $('#aas-time-error');
   const advanced = $('#aas-advanced');
   const hostUidInput = $('#aas-host-uid');
@@ -317,6 +307,7 @@ export function mountAnjiaStats(options = {}) {
   const requestDelayInput = $('#aas-request-delay');
   const includeOpCheckbox = $('#aas-include-op');
   const dedupeCheckbox = $('#aas-dedupe');
+  const weightingCheckbox = $('#aas-weighting');
   const resetAdvancedBtn = $('#aas-reset-advanced');
   const startBtn = $('#aas-start');
   const startLabel = startBtn.querySelector('.aas-btn-label');
@@ -338,7 +329,7 @@ export function mountAnjiaStats(options = {}) {
   if (currentUrl) initial.thread = currentUrl;
   const state = {
     report: null,
-    activeTab: 'overview',
+    activeTab: 'list',
     running: false,
     abortController: null,
     runSeq: 0,
@@ -358,6 +349,8 @@ export function mountAnjiaStats(options = {}) {
     floorToInput.value = values.floorTo || '';
     timeFromInput.value = values.timeFrom || '';
     timeToInput.value = values.timeTo || '';
+    recentValueInput.value = values.recentValue || '';
+    recentUnitSelect.value = values.recentUnit === 'hour' ? 'hour' : 'day';
     hostUidInput.value = values.hostUid || '';
     resultAuthorsSelect.value = values.resultAuthors || 'host';
     matchModeSelect.value = values.matchMode || 'standard';
@@ -366,6 +359,7 @@ export function mountAnjiaStats(options = {}) {
     requestDelayInput.value = values.requestDelayMs === '' ? '' : String(values.requestDelayMs ?? DEFAULT_CONFIG.requestDelayMs);
     includeOpCheckbox.checked = values.includeOp !== false;
     dedupeCheckbox.checked = values.dedupe !== false;
+    weightingCheckbox.checked = values.weighting !== false;
     syncCustomField();
   }
 
@@ -376,10 +370,13 @@ export function mountAnjiaStats(options = {}) {
       floorTo: floorToInput.value.trim(),
       timeFrom: timeFromInput.value,
       timeTo: timeToInput.value,
+      recentValue: recentValueInput.value.trim(),
+      recentUnit: recentUnitSelect.value,
       includeOp: includeOpCheckbox.checked,
       hostUid: hostUidInput.value.trim(),
       resultAuthors: resultAuthorsSelect.value,
       dedupe: dedupeCheckbox.checked,
+      weighting: weightingCheckbox.checked,
       matchMode: matchModeSelect.value,
       customPattern: customPatternInput.value.trim(),
       maxPages: maxPagesInput.value,
@@ -425,7 +422,7 @@ export function mountAnjiaStats(options = {}) {
 
   function clearErrors() {
     showMessage('');
-    for (const [input, box] of [[threadInput, threadError], [floorFromInput, floorError], [floorToInput, floorError], [timeFromInput, timeError], [timeToInput, timeError], [hostUidInput, null], [customPatternInput, null], [maxPagesInput, null], [requestDelayInput, null]]) {
+    for (const [input, box] of [[threadInput, threadError], [floorFromInput, floorError], [floorToInput, floorError], [timeFromInput, timeError], [timeToInput, timeError], [recentValueInput, null], [recentUnitSelect, null], [hostUidInput, null], [customPatternInput, null], [maxPagesInput, null], [requestDelayInput, null]]) {
       input.classList.remove('aas-invalid');
       input.removeAttribute('aria-invalid');
       if (box) {
@@ -541,6 +538,18 @@ export function mountAnjiaStats(options = {}) {
     showToast(ok ? '已复制 Markdown 报告' : '复制失败，请改用“Markdown”下载', { error: !ok });
   }
 
+  async function onCopyList() {
+    if (!state.report) return;
+    const list = state.report.slotList || { total: 0, entries: [] };
+    const text = renderSlotList(list);
+    if (!text) {
+      showToast('没有可复制的安价', { error: true });
+      return;
+    }
+    const ok = await copyText(text);
+    showToast(ok ? `已复制安价列表（${list.total} 项）` : '复制失败，请手动选择列表文本复制', { error: !ok });
+  }
+
   // ---------- 结果渲染 ----------
   function floorLink(report, item, label) {
     const href = buildFloorUrl(report, item);
@@ -579,19 +588,26 @@ export function mountAnjiaStats(options = {}) {
       h('span', { class: 'aas-chip' }, pagesChip),
       h('span', { class: 'aas-chip' }, `识别：${modeLabel(report)}`),
       h('span', { class: 'aas-chip' }, `结果来源：${resultAuthorLabel(meta.config.resultAuthors)}`),
+      stats.weightingActive || stats.weightVoteCount > 0
+        ? h('span', { class: 'aas-chip is-amber' }, `加权：${stats.weightVoteCount} 票 · 总权重 ${formatWeight(stats.weightTotal)}`)
+        : null,
     );
-    const wrap = [title];
-    if (meta.query.timeFrom !== null || meta.query.timeTo !== null) {
-      wrap.push(h('div', { class: 'aas-chips' }, h('span', { class: 'aas-chip is-amber' }, '时间均按北京时间 UTC+8 解释与显示')));
+    const wrap = [title, chips];
+    if (meta.query.recent) {
+      wrap.push(h('div', { class: 'aas-chips' }, h('span', { class: 'aas-chip is-note' }, `近 N ${meta.query.recent.unit === 'day' ? '天' : '小时'}以运行时刻为终点向前计算（北京时间）`)));
     }
-    wrap.push(chips);
-
     if (report.anomalies.outOfRange) {
       wrap.push(h('div', { class: 'aas-warn-banner', text: report.anomalies.outOfRange.message }));
     } else if (stats.pagesScanned === 0 && report.anomalies.notes.length) {
       wrap.push(h('div', { class: 'aas-warn-banner', text: report.anomalies.notes.join(' ') }));
     } else if (meta.scan.stoppedByTime) {
-      wrap.push(h('div', { class: 'aas-warn-banner', text: `已按时间上限提前停止：只扫描了前 ${stats.pagesScanned} 页，后续页面未读取。` }));
+      const recent = meta.query.recent;
+      const text = recent
+        ? `已按近 ${recent.value} ${recent.unit === 'day' ? '天' : '小时'}从最新楼层向前扫描：覆盖到范围起点后提前停止，共扫描 ${stats.pagesScanned} 页。`
+        : `已按时间上限提前停止：只扫描了前 ${stats.pagesScanned} 页，后续页面未读取。`;
+      wrap.push(h('div', { class: 'aas-warn-banner', text }));
+    } else if (meta.scan.pageLimitReached) {
+      wrap.push(h('div', { class: 'aas-warn-banner', text: `已达到最大页数上限 ${meta.config.maxPages}，更早的页面未读取；可提高“最大页数”或缩小近期范围。` }));
     }
 
     const topParticipant = report.participants[0];
@@ -600,17 +616,17 @@ export function mountAnjiaStats(options = {}) {
       h('div', { class: 'aas-card is-brand' },
         h('span', { class: 'aas-card-label', text: '有效安价' }),
         h('span', { class: 'aas-card-num', text: String(stats.validSubmissions) }),
-        h('span', { class: 'aas-card-sub', text: `去重 ${stats.duplicatesDropped} 条 · 无效 ${stats.invalidSubmissionCount} 条` }),
+        h('span', { class: 'aas-card-sub', text: `去重 ${stats.duplicatesDropped} 条 · 无效 ${stats.invalidSubmissionCount} 条${stats.weightingActive ? ` · 总权重 ${formatWeight(stats.weightTotal)}` : ''}` }),
       ),
       h('div', { class: 'aas-card' },
         h('span', { class: 'aas-card-label', text: '参与者' }),
         h('span', { class: 'aas-card-num', text: String(stats.participantCount) }),
-        h('span', { class: 'aas-card-sub', text: topParticipant ? `最多：${topParticipant.name}（${topParticipant.count} 次）` : '暂无有效提交' }),
+        h('span', { class: 'aas-card-sub', text: topParticipant ? `最多：${topParticipant.name}（${topParticipant.count} 次）${stats.weightVoterCount ? ` · 加权 ${stats.weightVoterCount} 人` : ''}` : '暂无有效提交' }),
       ),
       h('div', { class: 'aas-card' },
         h('span', { class: 'aas-card-label', text: '安价项目' }),
         h('span', { class: 'aas-card-num', text: String(stats.itemCount) }),
-        h('span', { class: 'aas-card-sub', text: topItem ? `最高频：${topItem.label}（${topItem.count} 次）` : '暂无有效项目' }),
+        h('span', { class: 'aas-card-sub', text: topItem ? `最高频：${topItem.label}（${topItem.count} 次${stats.weightingActive ? `，总权重 ${formatWeight(topItem.weight)}` : ''}）` : '暂无有效项目' }),
       ),
       h('div', { class: 'aas-card is-jade' },
         h('span', { class: 'aas-card-label', text: '结果记录' }),
@@ -622,7 +638,7 @@ export function mountAnjiaStats(options = {}) {
   }
 
   function renderOverview(report) {
-    const { meta, stats, anomalies, participants, items, results } = report;
+    const { meta, stats, anomalies, participants, items } = report;
     const avg = stats.participantCount ? (stats.validSubmissions / stats.participantCount).toFixed(1) : '0.0';
     const topItem = items[0];
     const topItemContributors = topItem ? new Set(topItem.submissions.map((s) => s.participantKey)).size : 0;
@@ -632,8 +648,11 @@ export function mountAnjiaStats(options = {}) {
         ? `人均有效安价 ${avg} 条；提交最多的是 ${participants[0].name}（${participants[0].count} 次，占 ${participants[0].shareText}）。`
         : '当前范围内没有识别到有效安价提交。',
       topItem
-        ? `最受青睐的项目是「${topItem.label}」，共 ${topItem.count} 次提交，来自 ${topItemContributors} 位参与者。`
+        ? `最受青睐的项目是「${topItem.label}」，共 ${topItem.count} 次提交，来自 ${topItemContributors} 位参与者${stats.weightingActive ? `，总权重 ${formatWeight(topItem.weight)}（${topItem.weightShareText}）` : ''}。`
         : '暂无可排序的安价项目。',
+      ...(stats.weightingActive || stats.weightVoteCount > 0 ? [
+        `加权：带权重标注的安价 ${stats.weightedSubmissionCount} 条，加权票 ${stats.weightVoteCount} 条（已计入 ${stats.weightVotesApplied} 条，增加权重 +${formatWeight(stats.weightBonusTotal)}；重复去重 ${stats.weightVotesDropped} 条，未解析 ${stats.weightVotesUnresolved} 条），总权重 ${formatWeight(stats.weightTotal)}。`,
+      ] : []),
       stats.resultEventCount
         ? `结果记录 ${stats.resultEventCount} 条：已明确中选 ${stats.resolvedResultCount} 条，仅候选池 ${stats.unresolvedResultCount} 条；中选文本匹配到安价项目 ${stats.matchedWinnerCount}/${stats.winnerCount} 条。`
         : '未识别到结果记录；如楼主使用“抽中：xxx”“安价结果：xxx”等格式，可重新统计。',
@@ -650,35 +669,36 @@ export function mountAnjiaStats(options = {}) {
       h('dt', { text: '实际时间' }), h('dd', { text: meta.timeRangeActual.fromText === '—' ? '无有效时间' : `${meta.timeRangeActual.fromText} 至 ${meta.timeRangeActual.toText}` }),
       h('dt', { text: '匹配规则' }), h('dd', { text: modeLabel(report) }),
       h('dt', { text: '重复处理' }), h('dd', { text: meta.config.dedupe ? '同一参与者同一项目只计一次' : '关闭去重，重复项保留并计数' }),
+      h('dt', { text: '加权解析' }), h('dd', { text: !meta.config.weighting ? '已关闭（不解析权重标注与“加权”票）' : (stats.weightingActive ? `已开启：标注 + 加权票，总权重 ${formatWeight(stats.weightTotal)}（加权票 +${formatWeight(stats.weightBonusTotal)}）` : '已开启，本次未发现权重标注或加权票') }),
       h('dt', { text: '主楼安价' }), h('dd', { text: meta.config.includeOp ? '计入第 0 楼发布的安价' : '不计入第 0 楼发布的安价' }),
       h('dt', { text: '结果来源' }), h('dd', { text: `${resultAuthorLabel(meta.config.resultAuthors)}${meta.config.resultAuthors === 'host' && meta.config.hostUidsResolved.length ? `（UID ${meta.config.hostUidsResolved.join('、')}）` : ''}` }),
     );
 
-    const topParticipants = participants.slice(0, 5);
-    const maxP = topParticipants[0]?.count || 1;
-    const barsP = topParticipants.length
-      ? h('div', { class: 'aas-bar-list' }, topParticipants.map((p) => h('div', { class: 'aas-bar-row' },
-        h('span', { class: 'aas-bar-label', text: p.name, title: p.name }),
-        h('span', { class: 'aas-bar-track' }, h('span', { class: 'aas-bar-fill', style: `width:${Math.max(4, Math.round((p.count / maxP) * 100))}%` })),
-        h('span', { class: 'aas-bar-val', text: `${p.count} 次 · ${p.shareText}` }),
-      )))
-      : emptyState('暂无参与者', '识别到有效安价后，这里会显示提交次数最多的参与者。');
-
-    const topItems = items.slice(0, 5);
-    const maxI = topItems[0]?.count || 1;
-    const barsI = topItems.length
-      ? h('div', { class: 'aas-bar-list' }, topItems.map((it) => h('div', { class: 'aas-bar-row is-item' },
-        h('span', { class: 'aas-bar-label', text: `#${it.index} ${it.label}`, title: it.label }),
-        h('span', { class: 'aas-bar-track' }, h('span', { class: 'aas-bar-fill', style: `width:${Math.max(4, Math.round((it.count / maxI) * 100))}%` })),
-        h('span', { class: 'aas-bar-val', text: `${it.count} 次${it.won ? ' · 中选' : ''}` }),
-      )))
-      : emptyState('暂无安价项目', '识别到有效安价后，这里会显示出现次数最多的项目。');
-
     return h('div', { class: 'aas-overview-grid' },
       h('section', { class: 'aas-panel-card' }, h('h3', { class: 'aas-panel-title' }, '统计口径'), scopeKv),
       h('section', { class: 'aas-panel-card' }, h('h3', { class: 'aas-panel-title' }, '关键发现'), h('ul', { class: 'aas-findings' }, findings.map((f) => h('li', { text: f })))),
-      h('section', { class: 'aas-panel-card' }, h('h3', { class: 'aas-panel-title' }, '高频参与者 · 前 5'), barsP),
-      h('section', { class: 'aas-panel-card' }, h('h3', { class: 'aas-panel-title' }, '高频安价项目 · 前 5'), barsI),
+    );
+  }
+
+  function renderListTab(report) {
+    const list = report.slotList || { total: 0, entries: [], truncated: false, roundedFractionalWeights: false };
+    if (!list.entries.length) {
+      return emptyState('暂无安价列表', '当前范围内没有识别到有效安价。可以调整筛选条件或匹配模式后重试。');
+    }
+    const text = renderSlotList(list);
+    const notes = [];
+    if (list.total > report.stats.validSubmissions) notes.push('已按权重展开：带权重标注的安价与已计入的“加权”票，会在各自楼层位置占用额外名额。');
+    if (list.roundedFractionalWeights) notes.push('小数权重已四舍五入为整数名额（最少 1 个）。');
+    if (list.truncated) notes.push(`列表过长，仅显示前 ${list.total} 项（共 ${list.totalBeforeTruncation} 项）。`);
+    return h('div', { class: 'aas-list-tab' },
+      h('div', { class: 'aas-list-toolbar' },
+        h('p', { class: 'aas-list-desc', text: `按楼层/发帖时间顺序排列，每行“序号+安价项目名”；点击上方“复制列表”即可直接使用。共 ${list.total} 项。` }),
+        h('div', { class: 'aas-list-actions' },
+          h('button', { type: 'button', class: 'aas-ghost-btn', onClick: () => { downloadFile(`${reportFileBase(report)}_安价列表.txt`, `${text}\n`, 'text/plain;charset=utf-8'); showToast('已下载安价列表 TXT'); } }, '下载 TXT'),
+        ),
+      ),
+      notes.length ? h('ul', { class: 'aas-list-notes' }, notes.map((n) => h('li', { text: n }))) : null,
+      h('pre', { class: 'aas-slot-list', tabindex: '0', 'aria-label': '按时间顺序排列的安价列表' }, text),
     );
   }
 
@@ -694,9 +714,11 @@ export function mountAnjiaStats(options = {}) {
       if (p.uid !== null && p.name !== `UID:${p.uid}`) subParts.push(`UID:${p.uid}`);
       if (p.duplicateCount) subParts.push(`重复 ${p.duplicateCount} 条${p.duplicateDroppedCount ? `（去重 ${p.duplicateDroppedCount}）` : ''}`);
       if (p.invalidCount) subParts.push(`无效 ${p.invalidCount} 条`);
+      if (p.weightGivenCount) subParts.push(`加权 ${p.weightGivenCount} 次（+${formatWeight(p.weightGivenTotal)}）`);
       const chips = p.items.map((it) => h('span', { class: `aas-mini-chip${it.won ? ' is-won' : ''}` },
         floorLink(report, { floor: it.floor, pid: it.pid, page: it.page }, it.floor === 0 ? '#0 主楼' : `#${it.floor ?? '?'}`),
         h('span', { text: it.label, title: it.content }),
+        it.weight !== undefined && it.weight !== 1 ? h('em', { text: `权重×${formatWeight(it.weight)}` }) : null,
         it.won ? h('em', { text: '中选' }) : null,
       ));
       return h('tr', null,
@@ -715,7 +737,7 @@ export function mountAnjiaStats(options = {}) {
         h('td', null, h('div', { class: 'aas-chiplist' }, chips)),
       );
     });
-    return h('div', { class: 'aas-table-wrap' },
+    const tableWrap = h('div', { class: 'aas-table-wrap' },
       h('table', null,
         h('thead', null, h('tr', null,
           h('th', { class: 'is-num' }, '排名'), h('th', null, '参与者'), h('th', { class: 'is-num' }, '次数'), h('th', null, '占比'), h('th', null, '安价项目（楼层）'),
@@ -723,6 +745,27 @@ export function mountAnjiaStats(options = {}) {
         h('tbody', null, rows),
       ),
     );
+    const voters = Array.isArray(report.weightVoters) && report.weightVoters.length
+      ? h('div', { class: 'aas-weight-voters' },
+        h('h3', { class: 'aas-panel-title', text: `加权投票者（${report.weightVoters.length} 人，含只加权未提交安价者）` }),
+        h('ul', { class: 'aas-findings' }, report.weightVoters.map((voter) => h('li', null,
+          h('span', null,
+            h('strong', { text: voter.name }),
+            voter.uid !== null && voter.name !== `UID:${voter.uid}` ? `（UID:${voter.uid}）` : '',
+            voter.isSubmitter ? '（已提交安价）' : '（仅加权）',
+            `：加权 ${voter.count} 次，共 +${formatWeight(voter.weightTotal)} — `,
+            ...voter.votes.flatMap((v, i) => [
+              i > 0 ? '；' : '',
+              `项目 #${v.itemIndex}「${v.itemLabel}」`,
+              ' ',
+              floorLink(report, { floor: v.floor, pid: v.pid, page: v.page }, v.floor === 0 ? '#0 主楼' : `#${v.floor ?? '?'}`),
+              ` +${formatWeight(v.weight)}${v.selfWeight ? '（自加权）' : ''}${v.isDuplicate ? '（重复保留）' : ''}`,
+            ]),
+          ),
+        ))),
+      )
+      : null;
+    return voters ? h('div', null, tableWrap, voters) : tableWrap;
   }
 
   function renderItems(report, panel) {
@@ -749,9 +792,11 @@ export function mountAnjiaStats(options = {}) {
         refreshActiveTab();
       },
     });
+    const weighted = Boolean(report.stats.weightingActive);
+    const sortLabel = weighted ? '总权重' : '出现次数';
     const toolbar = h('div', { class: 'aas-toolbar' },
       h('div', { class: 'aas-search' }, searchInput),
-      h('p', { class: 'aas-toolbar-note', text: q ? `找到 ${filtered.length} / ${report.items.length} 个项目，按出现次数排序` : `共 ${report.items.length} 个项目，按出现次数排序` }),
+      h('p', { class: 'aas-toolbar-note', text: q ? `找到 ${filtered.length} / ${report.items.length} 个项目，按${sortLabel}排序` : `共 ${report.items.length} 个项目，按${sortLabel}排序` }),
     );
 
     const list = h('div', { class: 'aas-project-list' }, pageItems.map((item) => {
@@ -759,17 +804,30 @@ export function mountAnjiaStats(options = {}) {
       const showContent = contentText !== item.label;
       const subChips = item.submissions.map((s) => h('span', { class: 'aas-mini-chip' },
         floorLink(report, s, s.floor === 0 ? '#0 主楼' : `#${s.floor ?? '?'}`),
-        h('span', { text: s.participantName + (s.isHost ? '（楼主）' : '') }),
+        h('span', { text: s.participantName + (s.isHost ? '（楼主）' : '') + (s.weight !== undefined && s.weight !== 1 ? ` ×${formatWeight(s.weight)}` : '') }),
       ));
+      const voteChips = (item.weightVotes || []).map((v) => h('span', { class: 'aas-mini-chip' },
+        floorLink(report, v, v.floor === 0 ? '#0 主楼' : `#${v.floor ?? '?'}`),
+        h('span', { text: v.participantName + (v.selfWeight ? '（自加权）' : '') + (v.isDuplicate ? '（重复保留）' : '') }),
+        h('em', { text: `+${formatWeight(v.weight)}` }),
+      ));
+      const weightLine = weighted
+        ? h('div', { class: 'aas-project-foot aas-weight-line' },
+          h('span', { text: `总权重 ${formatWeight(item.weight)} = 基础 ${formatWeight(item.baseWeight)}${item.weightBonus ? ` + 加权票 +${formatWeight(item.weightBonus)}（${item.weightVotes.length} 票）` : ''}` }),
+          ...(voteChips.length ? [h('span', { text: '加权：' }), ...voteChips] : []),
+        )
+        : null;
       return h('article', { class: `aas-project${item.won ? ' is-won' : ''}` },
         h('div', { class: 'aas-project-head' },
           h('h3', { class: 'aas-project-title' }, h('span', { class: 'aas-project-index', text: `#${item.index}` }), item.label),
           h('div', { class: 'aas-project-meta' },
             badge(`${item.count} 次`, 'brand'),
+            weighted ? badge(`权重 ${formatWeight(item.weight)}`, 'warn') : null,
             item.won ? badge('中选', 'won') : null,
           ),
         ),
         showContent ? h('div', { class: 'aas-project-content', text: contentText }) : null,
+        weightLine,
         h('div', { class: 'aas-project-foot' },
           h('span', { text: '提交者：' }), ...subChips,
           item.winnerFloors && item.winnerFloors.length
@@ -812,7 +870,7 @@ export function mountAnjiaStats(options = {}) {
               children.push(h('div', null,
                 '→ ',
                 h('strong', { text: `#${m.itemIndex} ${m.itemLabel}` }),
-                `（${m.count} 次；提交者：`,
+                `（${m.count} 次${report.stats.weightingActive && m.weight !== undefined ? `，总权重 ${formatWeight(m.weight)}` : ''}；提交者：`,
                 ...contributors,
                 '）',
               ));
@@ -899,6 +957,37 @@ export function mountAnjiaStats(options = {}) {
         a.invalidSubmissions.map((inv) => h('li', null,
           floorLink(report, inv, inv.floor === 0 ? '#0 主楼' : `#${inv.floor ?? '?'}`),
           ` ${inv.participantName}：${inv.reason}${inv.content ? `（内容：“${inv.content}”）` : ''}`,
+        )),
+      ));
+    }
+    if (a.duplicateWeightVotes && a.duplicateWeightVotes.length) {
+      groups.push(anomalyGroup(
+        `重复加权票（已去重 ${report.stats.weightVotesDropped} 条）`, 'warn',
+        a.duplicateWeightVotes.map((dup) => h('li', null,
+          floorLink(report, dup, dup.floor === 0 ? '#0 主楼' : `#${dup.floor ?? '?'}`),
+          ` ${dup.participantName}：为项目「${dup.itemLabel}」加权 +${formatWeight(dup.weight)}，与 `,
+          floorLink(report, { floor: dup.duplicateOfFloor, pid: dup.duplicateOfPid, page: null }, `#${dup.duplicateOfFloor ?? '?'}`),
+          ` 的加权票重复（${dup.dropped ? '已去重，不重复计权' : '去重已关闭，保留并计权'}）。`,
+        )),
+      ));
+    }
+    if (a.unresolvedWeightVotes && a.unresolvedWeightVotes.length) {
+      groups.push(anomalyGroup(
+        '未解析的加权票（未计入权重）', 'warn',
+        a.unresolvedWeightVotes.map((vote) => h('li', null,
+          floorLink(report, vote, vote.floor === 0 ? '#0 主楼' : `#${vote.floor ?? '?'}`),
+          ` ${vote.participantName}：${vote.targetText ? `目标“${vote.targetText}”` : '未写明对象'} +${formatWeight(vote.weight)} — ${vote.reason}。`,
+        )),
+      ));
+    }
+    if (a.selfWeightVotes && a.selfWeightVotes.length) {
+      groups.push(anomalyGroup(
+        '自加权提示（已计入权重）', 'host',
+        a.selfWeightVotes.map((vote) => h('li', null,
+          floorLink(report, vote, vote.floor === 0 ? '#0 主楼' : `#${vote.floor ?? '?'}`),
+          ` ${vote.participantName}：给自己的项目「${vote.itemLabel}」（`,
+          vote.targetFloor === null || vote.targetFloor === undefined ? '楼层未知' : floorLink(report, { floor: vote.targetFloor, page: null }, `#${vote.targetFloor}`),
+          `）加权 +${formatWeight(vote.weight)}${vote.dropped ? '（重复票已去重）' : ''}；若原帖规则禁止自加权，请人工扣除。`,
         )),
       ));
     }
@@ -1002,6 +1091,7 @@ export function mountAnjiaStats(options = {}) {
       const badges = [];
       if (s.isHost) badges.push(badge('楼主', 'host'));
       if (s.won) badges.push(badge(`中选 · 项目 #${s.itemIndex}`, 'won'));
+      if (s.weight !== undefined && s.weight !== 1) badges.push(badge(`基础权重 ×${formatWeight(s.weight)}`, 'warn'));
       if (s.isDuplicate) badges.push(badge(`重复保留 · 同 #${s.duplicateOfFloor ?? '?'}`, 'warn'));
       if (s.timeMissing) badges.push(badge('时间缺失', 'warn'));
       return h('article', { class: `aas-detail${s.won ? ' is-won' : ''}` },
@@ -1027,6 +1117,7 @@ export function mountAnjiaStats(options = {}) {
 
   function tabsFor(report) {
     return [
+      { key: 'list', label: '列表', count: report.slotList ? report.slotList.total : report.stats.validSubmissions },
       { key: 'overview', label: '总览', count: null },
       { key: 'participants', label: '参与者', count: report.stats.participantCount },
       { key: 'items', label: '安价项目', count: report.stats.itemCount },
@@ -1041,7 +1132,8 @@ export function mountAnjiaStats(options = {}) {
     if (!report) return;
     if (currentTabPanel) currentTabPanel.remove();
     const panel = h('div', { class: 'aas-tab-panel', id: `aas-panel-${state.activeTab}`, role: 'tabpanel', 'aria-labelledby': `aas-tab-${state.activeTab}` });
-    if (state.activeTab === 'overview') panel.appendChild(renderOverview(report));
+    if (state.activeTab === 'list') panel.appendChild(renderListTab(report));
+    else if (state.activeTab === 'overview') panel.appendChild(renderOverview(report));
     else if (state.activeTab === 'participants') panel.appendChild(renderParticipants(report));
     else if (state.activeTab === 'items') panel.appendChild(renderItems(report, panel));
     else if (state.activeTab === 'results') panel.appendChild(renderResultsTab(report));
@@ -1111,6 +1203,7 @@ export function mountAnjiaStats(options = {}) {
       }, tab.label, tab.count === null ? null : h('span', { class: 'aas-tab-count', text: String(tab.count) })));
     }
     const exportRow = h('div', { class: 'aas-export-row', role: 'group', 'aria-label': '导出报告' },
+      h('button', { type: 'button', class: 'aas-export-btn is-primary', onClick: onCopyList, title: '按时间顺序复制编号列表，可直接使用' }, '复制列表'),
       h('button', { type: 'button', class: 'aas-export-btn', onClick: onCopyReport, title: '复制完整 Markdown 报告到剪贴板' }, '复制报告'),
       h('button', { type: 'button', class: 'aas-export-btn', onClick: () => { downloadFile(`${reportFileBase(report)}.md`, renderMarkdown(report), 'text/markdown;charset=utf-8'); showToast('已下载 Markdown 报告'); } }, 'Markdown'),
       h('button', { type: 'button', class: 'aas-export-btn', onClick: () => { downloadFile(`${reportFileBase(report)}.csv`, renderCsv(report), 'text/csv;charset=utf-8'); showToast('已下载 CSV 明细'); } }, 'CSV'),
@@ -1149,6 +1242,9 @@ export function mountAnjiaStats(options = {}) {
     } else if (field === 'timeFrom' || field === 'timeTo') {
       fieldError(timeError, error.message, field === 'timeTo' ? [timeToInput] : [timeFromInput, timeToInput]);
       (field === 'timeTo' ? timeToInput : timeFromInput).focus();
+    } else if (field === 'recent') {
+      fieldError(timeError, error.message, [timeFromInput, timeToInput, recentValueInput]);
+      recentValueInput.focus();
     } else {
       advanced.open = true;
       showMessage(error.message);
@@ -1176,9 +1272,11 @@ export function mountAnjiaStats(options = {}) {
       const raw = readForm();
       query = parseQueryInput({
         thread: raw.thread, floorFrom: raw.floorFrom, floorTo: raw.floorTo, timeFrom: raw.timeFrom, timeTo: raw.timeTo,
+        recentValue: raw.recentValue, recentUnit: raw.recentUnit,
       });
       config = normalizeRunConfig({
         includeOp: raw.includeOp, hostUid: raw.hostUid, resultAuthors: raw.resultAuthors, dedupe: raw.dedupe,
+        weighting: raw.weighting,
         matchMode: raw.matchMode, customPattern: raw.customPattern, maxPages: raw.maxPages, requestDelayMs: raw.requestDelayMs,
       });
     } catch (error) {
@@ -1235,7 +1333,7 @@ export function mountAnjiaStats(options = {}) {
       });
       if (runId !== state.runSeq) return;
       state.report = report;
-      state.activeTab = 'overview';
+      state.activeTab = 'list';
       state.projectSearch = '';
       state.projectPage = 1;
       state.detailSearch = '';
@@ -1247,7 +1345,7 @@ export function mountAnjiaStats(options = {}) {
       setProgress(100, '完成');
       progressEl.hidden = true;
       renderResults();
-      setStatus(`统计完成：有效安价 ${report.stats.validSubmissions} 条，参与者 ${report.stats.participantCount} 人，项目 ${report.stats.itemCount} 个，结果记录 ${report.stats.resultEventCount} 条。`, 'success');
+      setStatus(`统计完成：有效安价 ${report.stats.validSubmissions} 条，参与者 ${report.stats.participantCount} 人，项目 ${report.stats.itemCount} 个，结果记录 ${report.stats.resultEventCount} 条${report.stats.weightVoteCount || report.stats.weightedSubmissionCount ? `，加权票 ${report.stats.weightVoteCount} 条（总权重 ${formatWeight(report.stats.weightTotal)}）` : ''}。`, 'success');
       scrollToResults();
       if (!state.panelOpen) showToast('安价统计完成，点击“安价统计”查看报告');
     } catch (error) {
@@ -1304,6 +1402,7 @@ export function mountAnjiaStats(options = {}) {
     hostUidInput.value = FORM_DEFAULTS.hostUid;
     resultAuthorsSelect.value = FORM_DEFAULTS.resultAuthors;
     dedupeCheckbox.checked = FORM_DEFAULTS.dedupe;
+    weightingCheckbox.checked = FORM_DEFAULTS.weighting;
     matchModeSelect.value = FORM_DEFAULTS.matchMode;
     customPatternInput.value = FORM_DEFAULTS.customPattern;
     maxPagesInput.value = String(FORM_DEFAULTS.maxPages);
@@ -1314,7 +1413,7 @@ export function mountAnjiaStats(options = {}) {
     persistForm();
     showToast('高级设置已恢复默认');
   });
-  for (const input of [threadInput, floorFromInput, floorToInput, timeFromInput, timeToInput, hostUidInput, customPatternInput, maxPagesInput, requestDelayInput, resultAuthorsSelect, includeOpCheckbox, dedupeCheckbox]) {
+  for (const input of [threadInput, floorFromInput, floorToInput, timeFromInput, timeToInput, recentValueInput, recentUnitSelect, hostUidInput, customPatternInput, maxPagesInput, requestDelayInput, resultAuthorsSelect, includeOpCheckbox, dedupeCheckbox, weightingCheckbox]) {
     input.addEventListener('change', persistForm);
   }
   resultAuthorsSelect.addEventListener('change', persistForm);
@@ -1354,8 +1453,9 @@ export function mountAnjiaStats(options = {}) {
     shadow,
     elements: {
       launcher, overlay, panel, bodyEl, form, threadInput, floorFromInput, floorToInput, timeFromInput, timeToInput,
+      recentValueInput, recentUnitSelect,
       hostUidInput, resultAuthorsSelect, matchModeSelect, customPatternInput, maxPagesInput, requestDelayInput,
-      includeOpCheckbox, dedupeCheckbox, advanced, startBtn, cancelBtn, statusEl, messageEl, progressEl, resultsEl, emptyEl,
+      includeOpCheckbox, dedupeCheckbox, weightingCheckbox, advanced, startBtn, cancelBtn, statusEl, messageEl, progressEl, resultsEl, emptyEl,
     },
   };
   container.__aasMounted = api;

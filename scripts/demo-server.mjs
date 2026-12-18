@@ -5,8 +5,20 @@ import {
   SAMPLE_TID,
   SAMPLE_TITLE,
   SAMPLE_USERS,
+  SAMPLE_TOTAL_PAGES,
   getSamplePageData,
 } from '../tests/fixtures/sample-thread.js';
+import {
+  WEIGHTED_TID,
+  WEIGHTED_TITLE,
+  WEIGHTED_TOTAL_PAGES,
+  getWeightedPageData,
+} from '../tests/fixtures/weighted-thread.js';
+
+const FIXTURES = new Map([
+  [SAMPLE_TID, { tid: SAMPLE_TID, title: SAMPLE_TITLE, totalPages: SAMPLE_TOTAL_PAGES, getPageData: getSamplePageData }],
+  [WEIGHTED_TID, { tid: WEIGHTED_TID, title: WEIGHTED_TITLE, totalPages: WEIGHTED_TOTAL_PAGES, getPageData: getWeightedPageData }],
+]);
 
 function escapeHtml(text) {
   return String(text ?? '')
@@ -19,7 +31,7 @@ function escapeHtml(text) {
 function renderPostHtml(row) {
   const author = row.lou === 0 ? '导游阿青' : (SAMPLE_USERS[row.authorid]?.username || `UID:${row.authorid}`);
   const content = escapeHtml(String(row.content || ''))
-    .replace(/\[quote\][\s\S]*?\[\/quote\]/giu, '<span class="demo-quote">[引用内容已折叠]</span>')
+    .replace(/\[quote(?:=[^\]]*)?\][\s\S]*?\[\/quote\]/giu, '<span class="demo-quote">[引用内容已折叠]</span>')
     .replace(/\[img\][\s\S]*?\[\/img\]/giu, '<span class="demo-quote">[图片]</span>')
     .replace(/\[collapse(?:=[^\]]*)?\][\s\S]*?\[\/collapse\]/giu, '<span class="demo-quote">[折叠内容]</span>')
     .replace(/<br\s*\/?>/giu, '<br>')
@@ -30,10 +42,10 @@ function renderPostHtml(row) {
   </article>`;
 }
 
-function renderDemoPage(page, rows) {
+function renderDemoPage(page, rows, fixture) {
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(SAMPLE_TITLE)} NGA玩家社区（本地演示）</title>
+<title>${escapeHtml(fixture.title)} NGA玩家社区（本地演示）</title>
 <style>
   :root { color-scheme: light; }
   body { margin: 0; background: #f3eadb; color: #3b2c20; font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; line-height: 1.7; }
@@ -61,13 +73,13 @@ function renderDemoPage(page, rows) {
 <body>
   <div class="demo-bar"><strong>N G A</strong><span>玩家社区 · 二次元跑团综合</span><span class="demo-badge">本地演示页 · 合成数据</span></div>
   <main class="demo-wrap">
-    <div class="demo-crumb"><a href="/read.php?tid=${SAMPLE_TID}">二次元跑团综合</a> › 正文</div>
-    <h1 class="demo-title">${escapeHtml(SAMPLE_TITLE)}</h1>
-    <div class="demo-actions"><a href="#">收藏主题</a><a href="#">发表回复</a><span>第 ${page} / 4 页</span></div>
-    <div class="demo-note">这是用于调试与验收的本地模拟页面（TID ${SAMPLE_TID}），内容为虚构测试数据，不是真实 NGA 帖子。点击页面右下角的“安价统计”即可体验脚本。</div>
-    <nav class="demo-pager">${[1, 2, 3, 4].map((p) => `<a class="${p === page ? 'is-current' : ''}" href="/read.php?tid=${SAMPLE_TID}&page=${p}">第 ${p} 页</a>`).join('')}</nav>
+    <div class="demo-crumb"><a href="/read.php?tid=${fixture.tid}">二次元跑团综合</a> › 正文</div>
+    <h1 class="demo-title">${escapeHtml(fixture.title)}</h1>
+    <div class="demo-actions"><a href="#">收藏主题</a><a href="#">发表回复</a><span>第 ${page} / ${fixture.totalPages} 页</span></div>
+    <div class="demo-note">这是用于调试与验收的本地模拟页面（TID ${fixture.tid}），内容为虚构测试数据，不是真实 NGA 帖子。点击页面右下角的“安价统计”即可体验脚本。</div>
+    <nav class="demo-pager">${Array.from({ length: fixture.totalPages }, (_, i) => i + 1).map((p) => `<a class="${p === page ? 'is-current' : ''}" href="/read.php?tid=${fixture.tid}&page=${p}">第 ${p} 页</a>`).join('')}</nav>
     <section id="m_posts">${rows.map(renderPostHtml).join('\n')}</section>
-    <nav class="demo-pager">${[1, 2, 3, 4].map((p) => `<a class="${p === page ? 'is-current' : ''}" href="/read.php?tid=${SAMPLE_TID}&page=${p}">第 ${p} 页</a>`).join('')}</nav>
+    <nav class="demo-pager">${Array.from({ length: fixture.totalPages }, (_, i) => i + 1).map((p) => `<a class="${p === page ? 'is-current' : ''}" href="/read.php?tid=${fixture.tid}&page=${p}">第 ${p} 页</a>`).join('')}</nav>
   </main>
   <div class="demo-footer">NGA 安价统计本地演示服务器 · 仅用于测试</div>
 </body></html>`;
@@ -103,7 +115,8 @@ export function startDemoServer({ port = 0, host = '127.0.0.1' } = {}) {
       }
       const tid = Number(url.searchParams.get('tid'));
       const wantsJson = url.searchParams.has('__output');
-      const isFixture = tid === SAMPLE_TID;
+      const fixture = FIXTURES.get(tid) || null;
+      const isFixture = Boolean(fixture);
       if (wantsJson) {
         if (state.scenario === 'slow') await new Promise((resolveDelay) => setTimeout(resolveDelay, state.slowMs));
         if (state.scenario === 'forbid') {
@@ -123,7 +136,7 @@ export function startDemoServer({ port = 0, host = '127.0.0.1' } = {}) {
         }
         const page = Number(url.searchParams.get('page') || 1);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ data: getSamplePageData(page), time: Math.floor(Date.now() / 1000) }));
+        res.end(JSON.stringify({ data: fixture.getPageData(page), time: Math.floor(Date.now() / 1000) }));
         return;
       }
       // 普通 HTML 页面
@@ -132,10 +145,10 @@ export function startDemoServer({ port = 0, host = '127.0.0.1' } = {}) {
         res.end('<!doctype html><meta charset="utf-8"><title>找不到主题</title><h1>找不到主题</h1>');
         return;
       }
-      const page = Math.max(1, Math.min(4, Number(url.searchParams.get('page') || 1)));
-      const data = getSamplePageData(page);
+      const page = Math.max(1, Math.min(fixture.totalPages, Number(url.searchParams.get('page') || 1)));
+      const data = fixture.getPageData(page);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(renderDemoPage(page, data.__R));
+      res.end(renderDemoPage(page, data.__R, fixture));
     } catch (error) {
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end(`demo server error: ${error.message}`);
@@ -152,6 +165,7 @@ export function startDemoServer({ port = 0, host = '127.0.0.1' } = {}) {
         port: address.port,
         baseUrl,
         entryUrl: `${baseUrl}/read.php?tid=${SAMPLE_TID}`,
+        weightedEntryUrl: `${baseUrl}/read.php?tid=${WEIGHTED_TID}`,
         setScenario(scenario, { slowMs } = {}) {
           if (!['ok', 'slow', 'forbid', 'fail'].includes(scenario)) throw new Error(`未知场景：${scenario}`);
           state.scenario = scenario;
@@ -171,5 +185,6 @@ if (isMain) {
   const demo = await startDemoServer({ port });
   console.log(`NGA 安价统计演示服务器已启动：`);
   console.log(`  ${demo.entryUrl}`);
+  console.log(`  ${demo.weightedEntryUrl}`);
   console.log('按 Ctrl+C 结束。');
 }

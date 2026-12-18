@@ -57,7 +57,7 @@ const TABLE_CELL_OPEN_RE = /\[td(?:=[^\]]*)?\]/gi;
 const TABLE_CELL_CLOSE_RE = /\[\/td\]/gi;
 const SIMPLE_FORMAT_RE = /\[\/?(?:b|i|u|s|del|strike|sub|sup|center|left|right|indent|quote|code|preview|tid|pid|color|size|font|align|background|bgcolor|table|tr|td|th|h|list|\*)(?:=[^\]]*)?\]/gi;
 const EMOTICON_RE = /\[s:[^\]\s]{1,30}\]/gi;
-const LEADING_LIST_RE = /^\s*(?:[-*•·]\s+|\d{1,2}\s*[、.．)）]\s*)/;
+const LEADING_LIST_RE = /^\s*(?:[-*•·]\s+|\d{1,2}\s*[、.．)）:：]\s*)/;
 const SEPARATOR_ONLY_RE = /^[\s\-—=~*_·•.。、,，;；:：!！?？…]+$/;
 const SEPARATOR_WORD_RE = /^(?:[一二三四五六七八九十百]+|\d{1,3})[、.．)）]?$/;
 
