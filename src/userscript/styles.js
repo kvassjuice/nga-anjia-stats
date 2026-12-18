@@ -28,8 +28,9 @@ export const STYLES = `
   text-align: left;
   font-weight: 400;
 }
-.aas-root button, .aas-root input, .aas-root select, .aas-root textarea { font: inherit; color: inherit; margin: 0; letter-spacing: 0; text-transform: none; }
-.aas-root button { cursor: pointer; }
+.aas-root button, .aas-root input, .aas-root select, .aas-root textarea { margin: 0; letter-spacing: 0; text-transform: none; }
+.aas-root input, .aas-root select, .aas-root textarea { font: inherit; color: inherit; }
+.aas-root button { font-family: inherit; cursor: pointer; }
 .aas-root [hidden] { display: none !important; }
 .aas-root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .aas-root a { color: var(--accent-deep); text-decoration: none; }
@@ -39,14 +40,15 @@ export const STYLES = `
 .aas-launcher {
   position: fixed; right: 18px; bottom: 20px; z-index: 2147483000;
   display: inline-flex; align-items: center; gap: 7px;
-  padding: 8px 13px; border-radius: 8px;
-  background: #2b2723; color: #fff; border: 0;
-  box-shadow: 0 4px 14px rgba(25, 22, 18, 0.22);
-  font-size: 13px; font-weight: 500; line-height: 1;
-  transition: background .15s ease;
+  padding: 9px 14px; border-radius: 9px;
+  background: var(--accent); color: #fff; border: 1px solid rgba(255, 255, 255, .28);
+  box-shadow: 0 3px 12px rgba(24, 17, 12, .28);
+  font-size: 13.5px; font-weight: 600; line-height: 1;
+  transition: background .15s ease, transform .15s ease;
 }
-.aas-launcher:hover { background: #3a342f; }
-.aas-launcher-dot { width: 7px; height: 7px; border-radius: 50%; background: #e6a15f; display: none; }
+.aas-launcher:hover { background: var(--accent-deep); }
+.aas-launcher:active { transform: translateY(1px); }
+.aas-launcher-dot { width: 7px; height: 7px; border-radius: 50%; background: #ffe4cf; display: none; }
 .aas-launcher.is-busy .aas-launcher-dot { display: inline-block; animation: aas-pulse 1.2s ease-in-out infinite; }
 
 /* 遮罩与面板 */

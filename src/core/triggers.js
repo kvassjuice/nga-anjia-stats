@@ -19,6 +19,8 @@ const CATEGORY_WORDS = [
 const CATEGORY_ALT = CATEGORY_WORDS.join('|');
 const CATEGORY_LINE_RE = new RegExp(`^([ \\t]*(?:[-*•·]\\s+)?)安价((?:${CATEGORY_ALT})(?:[和与及、/]?(?:${CATEGORY_ALT}))*)([\\s\\S]*)$`, 'u');
 const CALL_WORD_RE = /(?:统计|汇总|整理|抽取|开奖|结果|暂停|截止|说明|规则|开启|开始|收集|候选|奖池|角色池|统计楼|汇总楼|整理楼)/u;
+// 征集规则行（如“安价要求：”“安价截止时间：”）表示楼主在发起安价，不是一条安价提交
+const SOLICITATION_RE = /安价\s*(?:要求|截止时间?|时间|范围|格式|规则|对象)\s*[：:]/u;
 
 const PLACEHOLDER_WORDS = /^(?:待补充?|待定|占楼|占位|mark|mk|cy|插眼|施工中?|tbd|todo|无|略|空|删除|删|水|看看|只是看看|路过|测试|test|啊+|嗯+|哦+)$/i;
 const PUNCT_ONLY_RE = /^[\s。．.!！?？~～…\-—_,，、:：;；"'“”‘’()（）\[\]【】{}<>《》|/\\]+$/u;
@@ -185,6 +187,8 @@ function buildItem(content, meta, mode, weightInfo = null) {
 /** 清洗触发内容 → 拆出权重标注 → 校验并生成项目 / 无效占位记录。 */
 function pushExtracted(rawContent, meta, mode, { items, invalid, allowWeights = true }) {
   const original = cleanBlockContent(rawContent);
+  // 楼主发起新一轮安价时写的“安价要求/安价截止时间/安价时间”是征集规则，不是参与者提交的安价项目
+  if (SOLICITATION_RE.test(original)) return;
   const stripped = allowWeights
     ? parseWeightAnnotations(original)
     : { content: original, weight: 1, changed: false, markers: [] };

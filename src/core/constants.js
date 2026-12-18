@@ -1,4 +1,4 @@
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 export const PRODUCT_NAME = 'NGA 安价统计';
 export const GENERATOR = `${PRODUCT_NAME} v${VERSION}`;
 

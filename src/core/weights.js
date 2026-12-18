@@ -338,39 +338,56 @@ function parseVoteWeight(raw) {
  */
 export function extractQuoteInfo(rawContent) {
   const text = String(rawContent ?? '');
-  if (!/\[quote(?:=[^\]]*)?\]/i.test(text)) return null;
-  const tokenRe = /\[(\/?)quote(?:=[^\]]*)?\]/gi;
-  let depth = 0;
-  let start = -1;
-  let end = -1;
-  let m;
-  while ((m = tokenRe.exec(text))) {
-    if (m[1] !== '/') {
-      if (depth === 0) start = tokenRe.lastIndex;
-      depth += 1;
-    } else if (depth > 0) {
-      depth -= 1;
-      if (depth === 0) {
-        end = m.index;
-        break;
+  let inner = null;
+  let inlineReply = false;
+
+  if (/\[quote(?:=[^\]]*)?\]/i.test(text)) {
+    const tokenRe = /\[(\/?)quote(?:=[^\]]*)?\]/gi;
+    let depth = 0;
+    let start = -1;
+    let end = -1;
+    let m;
+    while ((m = tokenRe.exec(text))) {
+      if (m[1] !== '/') {
+        if (depth === 0) start = tokenRe.lastIndex;
+        depth += 1;
+      } else if (depth > 0) {
+        depth -= 1;
+        if (depth === 0) {
+          end = m.index;
+          break;
+        }
       }
     }
+    if (start < 0) return null;
+    inner = text.slice(start, end >= 0 ? end : text.length);
+  } else {
+    // NGA 的“Reply to [pid=...]Reply[/pid] Post by ...”不是 [quote] 块，
+    // 但同样是明确的楼层引用，加权票必须能据此定位被引用的安价楼。
+    const head = text.slice(0, 400);
+    if (!/Reply\s*to\s*\[pid=/i.test(head)) return null;
+    inner = head;
+    inlineReply = true;
   }
-  if (start < 0) return null;
-  const inner = text.slice(start, end >= 0 ? end : text.length);
 
-  const pidMatch = /^\s*\[pid=(\d+)(?:,(\d+),(\d+))?\]/i.exec(inner);
+  // 引用头可能前有“Reply to ”等文字，因此不要求 [pid=...] 位于开头；但只在引用头范围内查找，避免误取正文里的 pid
+  const pidMatch = /\[pid=(\d+)(?:,(\d+),(\d+))?\]/i.exec(inner.slice(0, 400));
   const pid = pidMatch ? Number(pidMatch[1]) : null;
   const tid = pidMatch && pidMatch[2] ? Number(pidMatch[2]) : null;
   const page = pidMatch && pidMatch[3] ? Number(pidMatch[3]) : null;
-  const uidMatch = /Post by \[uid=(\d+)\]/i.exec(inner.slice(0, 240));
+  const uidMatch = /Post by \[uid=(\d+)\]/i.exec(inner.slice(0, 400));
   const uid = uidMatch ? Number(uidMatch[1]) : null;
 
   let body = inner;
-  // 去掉引用头：[pid=...]Reply[/pid] [b]Post by [uid=...]name[/uid] (time):[/b]
-  const header = /^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*(?:\[b\])?[\s\S]*?Post by \[uid=\d+\][\s\S]*?\[\/b\]\s*/i.exec(body);
-  if (header) body = body.slice(header[0].length);
-  else body = body.replace(/^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*/i, '');
+  if (inlineReply) {
+    // 内联回复头之后的正文属于当前楼（如“加权”），不是被引用内容，不作为引用文本返回
+    body = '';
+  } else {
+    // 去掉引用头：[pid=...]Reply[/pid] [b]Post by [uid=...]name[/uid] (time):[/b]
+    const header = /^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*(?:\[b\])?[\s\S]*?Post by \[uid=\d+\][\s\S]*?\[\/b\]\s*/i.exec(body);
+    if (header) body = body.slice(header[0].length);
+    else body = body.replace(/^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*/i, '');
+  }
   let cleaned = '';
   try {
     cleaned = cleanUbbToText(body);

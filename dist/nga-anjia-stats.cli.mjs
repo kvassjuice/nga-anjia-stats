@@ -14,7 +14,7 @@ var __export = (target, all) => {
 var VERSION, PRODUCT_NAME, GENERATOR, NGA_HOSTS, DEFAULT_BASE_URL, BEIJING_OFFSET_SECONDS, DEFAULT_PAGE_SIZE, MAX_PAGES_LIMIT, MAX_CONTENT_CHARS, DEFAULT_CONFIG, RESULT_AUTHOR_MODES, MATCH_MODES;
 var init_constants = __esm({
   "src/core/constants.js"() {
-    VERSION = "1.1.0";
+    VERSION = "1.1.1";
     PRODUCT_NAME = "NGA 安价统计";
     GENERATOR = `${PRODUCT_NAME} v${VERSION}`;
     NGA_HOSTS = [
@@ -868,36 +868,48 @@ function parseVoteWeight(raw) {
 }
 function extractQuoteInfo(rawContent) {
   const text = String(rawContent ?? "");
-  if (!/\[quote(?:=[^\]]*)?\]/i.test(text)) return null;
-  const tokenRe = /\[(\/?)quote(?:=[^\]]*)?\]/gi;
-  let depth = 0;
-  let start = -1;
-  let end = -1;
-  let m;
-  while (m = tokenRe.exec(text)) {
-    if (m[1] !== "/") {
-      if (depth === 0) start = tokenRe.lastIndex;
-      depth += 1;
-    } else if (depth > 0) {
-      depth -= 1;
-      if (depth === 0) {
-        end = m.index;
-        break;
+  let inner = null;
+  let inlineReply = false;
+  if (/\[quote(?:=[^\]]*)?\]/i.test(text)) {
+    const tokenRe = /\[(\/?)quote(?:=[^\]]*)?\]/gi;
+    let depth = 0;
+    let start = -1;
+    let end = -1;
+    let m;
+    while (m = tokenRe.exec(text)) {
+      if (m[1] !== "/") {
+        if (depth === 0) start = tokenRe.lastIndex;
+        depth += 1;
+      } else if (depth > 0) {
+        depth -= 1;
+        if (depth === 0) {
+          end = m.index;
+          break;
+        }
       }
     }
+    if (start < 0) return null;
+    inner = text.slice(start, end >= 0 ? end : text.length);
+  } else {
+    const head = text.slice(0, 400);
+    if (!/Reply\s*to\s*\[pid=/i.test(head)) return null;
+    inner = head;
+    inlineReply = true;
   }
-  if (start < 0) return null;
-  const inner = text.slice(start, end >= 0 ? end : text.length);
-  const pidMatch = /^\s*\[pid=(\d+)(?:,(\d+),(\d+))?\]/i.exec(inner);
+  const pidMatch = /\[pid=(\d+)(?:,(\d+),(\d+))?\]/i.exec(inner.slice(0, 400));
   const pid = pidMatch ? Number(pidMatch[1]) : null;
   const tid = pidMatch && pidMatch[2] ? Number(pidMatch[2]) : null;
   const page = pidMatch && pidMatch[3] ? Number(pidMatch[3]) : null;
-  const uidMatch = /Post by \[uid=(\d+)\]/i.exec(inner.slice(0, 240));
+  const uidMatch = /Post by \[uid=(\d+)\]/i.exec(inner.slice(0, 400));
   const uid = uidMatch ? Number(uidMatch[1]) : null;
   let body = inner;
-  const header = /^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*(?:\[b\])?[\s\S]*?Post by \[uid=\d+\][\s\S]*?\[\/b\]\s*/i.exec(body);
-  if (header) body = body.slice(header[0].length);
-  else body = body.replace(/^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*/i, "");
+  if (inlineReply) {
+    body = "";
+  } else {
+    const header = /^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*(?:\[b\])?[\s\S]*?Post by \[uid=\d+\][\s\S]*?\[\/b\]\s*/i.exec(body);
+    if (header) body = body.slice(header[0].length);
+    else body = body.replace(/^\s*\[pid=[^\]]+\]\s*(?:Reply)?\s*\[\/pid\]\s*/i, "");
+  }
   let cleaned = "";
   try {
     cleaned = cleanUbbToText(body);
@@ -1073,6 +1085,7 @@ function buildItem(content, meta, mode, weightInfo = null) {
 }
 function pushExtracted(rawContent, meta, mode, { items, invalid, allowWeights = true }) {
   const original = cleanBlockContent(rawContent);
+  if (SOLICITATION_RE.test(original)) return;
   const stripped = allowWeights ? parseWeightAnnotations(original) : { content: original, weight: 1, changed: false, markers: [] };
   const content = stripped.changed ? stripped.content : original;
   let verdict = classifyContent(content);
@@ -1135,7 +1148,7 @@ function extractAnjiaFromText(text, options = {}) {
   }
   return { items, invalid, matchedCount: items.length + invalid.length };
 }
-var QUALIFIER_TOKEN, QUALIFIER_TOKEN_RE, LIST_MARKER_START_RE, COLON_TRIGGER_RE, SLOT_TRIGGER_RE, COPY_TRIGGER_RE, CATEGORY_WORDS, CATEGORY_ALT, CATEGORY_LINE_RE, CALL_WORD_RE, PLACEHOLDER_WORDS, PUNCT_ONLY_RE;
+var QUALIFIER_TOKEN, QUALIFIER_TOKEN_RE, LIST_MARKER_START_RE, COLON_TRIGGER_RE, SLOT_TRIGGER_RE, COPY_TRIGGER_RE, CATEGORY_WORDS, CATEGORY_ALT, CATEGORY_LINE_RE, CALL_WORD_RE, SOLICITATION_RE, PLACEHOLDER_WORDS, PUNCT_ONLY_RE;
 var init_triggers = __esm({
   "src/core/triggers.js"() {
     init_errors();
@@ -1173,6 +1186,7 @@ var init_triggers = __esm({
     CATEGORY_ALT = CATEGORY_WORDS.join("|");
     CATEGORY_LINE_RE = new RegExp(`^([ \\t]*(?:[-*•·]\\s+)?)安价((?:${CATEGORY_ALT})(?:[和与及、/]?(?:${CATEGORY_ALT}))*)([\\s\\S]*)$`, "u");
     CALL_WORD_RE = /(?:统计|汇总|整理|抽取|开奖|结果|暂停|截止|说明|规则|开启|开始|收集|候选|奖池|角色池|统计楼|汇总楼|整理楼)/u;
+    SOLICITATION_RE = /安价\s*(?:要求|截止时间?|时间|范围|格式|规则|对象)\s*[：:]/u;
     PLACEHOLDER_WORDS = /^(?:待补充?|待定|占楼|占位|mark|mk|cy|插眼|施工中?|tbd|todo|无|略|空|删除|删|水|看看|只是看看|路过|测试|test|啊+|嗯+|哦+)$/i;
     PUNCT_ONLY_RE = /^[\s。．.!！?？~～…\-—_,，、:：;；"'“”‘’()（）\[\]【】{}<>《》|/\\]+$/u;
   }
@@ -1529,7 +1543,8 @@ function extractResultEvents(text, { floor = null } = {}) {
   const markerInfo = extractMarkerWinnersDetailed(source);
   const winners = markerInfo.winners;
   const hasDice = DICE_RE.test(source);
-  const firstSettlementLine = lines.findIndex((line) => SETTLEMENT_KEYWORD_RE.test(line));
+  const FUTURE_RESULT_RE = /(?:安价结果|结果|中选|开奖|抽取|开奖结果)[^。！？\n]{0,12}(?:可能|也许|或许|视情况|视|将会|将|会|待定|另行|后续|之后再|再说)/u;
+  const firstSettlementLine = lines.findIndex((line) => SETTLEMENT_KEYWORD_RE.test(line) && !FUTURE_RESULT_RE.test(line));
   const hasAnjia = /安价/u.test(source);
   const hasPoolContext = hasDice || firstSettlementLine >= 0;
   const firstDiceLine = lines.findIndex((line) => DICE_RE.test(line));

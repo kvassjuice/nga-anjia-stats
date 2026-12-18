@@ -195,7 +195,9 @@ export function extractResultEvents(text, { floor = null } = {}) {
   const markerInfo = extractMarkerWinnersDetailed(source);
   const winners = markerInfo.winners;
   const hasDice = DICE_RE.test(source);
-  const firstSettlementLine = lines.findIndex((line) => SETTLEMENT_KEYWORD_RE.test(line));
+  // “安价结果可能视情况修改”“开奖之后再说”等是对未来结果的说明，并非已经开奖/结算，不能算作结算语境
+  const FUTURE_RESULT_RE = /(?:安价结果|结果|中选|开奖|抽取|开奖结果)[^。！？\n]{0,12}(?:可能|也许|或许|视情况|视|将会|将|会|待定|另行|后续|之后再|再说)/u;
+  const firstSettlementLine = lines.findIndex((line) => SETTLEMENT_KEYWORD_RE.test(line) && !FUTURE_RESULT_RE.test(line));
   const hasAnjia = /安价/u.test(source);
   const hasPoolContext = hasDice || firstSettlementLine >= 0;
   const firstDiceLine = lines.findIndex((line) => DICE_RE.test(line));
