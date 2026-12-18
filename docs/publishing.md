@@ -1,6 +1,6 @@
 # 发布与分发验证
 
-本文档记录 **v1.1.1** 的发布位置、各分发渠道的实测结果、校验和，以及 Greasy Fork / OpenUserJS 两个脚本站点的发布状态。验证时间为 2026-12-18（北京时间），所有下载均从公网地址实测并比对 SHA-256。
+本文档记录 **v1.2.0** 的发布位置、各分发渠道的实测结果、校验和，以及 Greasy Fork / OpenUserJS 两个脚本站点的发布状态。验证时间为 2026-12-18（北京时间），所有下载均从公网地址实测并比对 SHA-256。
 
 ## 0. 当前版本 v1.1.1（2026-12-19）
 
@@ -20,6 +20,26 @@
 - 以上 5 个脚本下载渠道（Release 最新版 / Release 固定版 / raw main / jsDelivr / RawGithack）实测 HTTP 200，文件大小 256,268 字节，SHA-256 与本地构建一致：`15a0ce80b6b988dcff3b049d81a949741e72abbc7e450960389fd3fffbec73eb`。
 - Greasy Fork 安装地址 HTTP 200、256,266 字节，已核对包含 `@version 1.1.1`、`var VERSION = "1.1.1"` 与三处修复代码（内联引用、征集规则、未来结果过滤）；GF 版本去掉了外部 `@downloadURL`/`@updateURL`，由站点自动改写更新地址。
 - 验证：单元/集成 78/78；隔离无头 Chrome 端到端 32/32；真实 NGA 只读 4/4；真实帖 48092885 第 200–315 楼 33 条有效 / 25 人 / 25 项目，262 楼加权已计入、未解析 0、结果提示 0。`getComputedStyle` 实测按钮白字 `rgb(255,255,255)`、赭红底 `rgb(180,71,47)`、字重 600。
+
+## 0. 当前版本 v1.2.0（2026-12-19）
+
+新增“安价特典/特典”标签识别与非模态可拖动浮动窗口；完整统计样例见 [48039568 安价统计修正报告](reports/48039568-安价统计修正.md)。
+
+| 项目 | 地址 / 值 |
+| --- | --- |
+| Release | <https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.0>（Release ID `488280194`） |
+| 标签 / 发布提交 | `v1.2.0` / `084b798`（`feat: v1.2.0 特典标签识别与非模态可拖动浮动窗口`） |
+| 一键直装 | <https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js> |
+| jsDelivr（固定版本） | <https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.0/dist/nga-anjia-stats.user.js> |
+| RawGithack（固定版本） | <https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.0/dist/nga-anjia-stats.user.js> |
+| **Greasy Fork** | <https://greasyfork.org/zh-CN/scripts/611620>（脚本 611620，已更新至 1.2.0；安装地址 <https://update.greasyfork.org/scripts/611620/NGA%20%E5%AE%89%E4%BB%B7%E7%BB%9F%E8%AE%A1.user.js>） |
+| 图文安装页 | <https://kvassjuice.github.io/nga-anjia-stats/>（已更新至 v1.2.0） |
+| OpenUserJS | 仍待补发：登录接口按 IP 限流（每 24 小时 1 次），见第 2 节说明 |
+
+- 5 个脚本下载渠道（Release 最新版 / 固定版 / raw main / jsDelivr / RawGithack）实测 HTTP 200，文件大小 265,618 字节，SHA-256 与本地构建一致：`880e09052036862cca38d79922e792cc630c406d355335aab7338edfd165160c`。
+- Greasy Fork 安装地址 HTTP 200、265,616 字节，已核对包含 `@version 1.2.0`、`TRIVIA_TRIGGER_RE`、`aas-dock`、`aas-resize-handle`；GF 版本去掉了外部 `@downloadURL`/`@updateURL`，由站点自动改写更新地址。
+- 验证：单元/集成 81/81；隔离无头 Chrome 端到端 33/33（新增窗口拖动/缩放/停靠/最小化/点击穿透检查）；真实 NGA 只读 4/4。
+- 48039568 全 32 页逐项核对：修正前 40 条 / 39 人，修正后 **45 条 / 44 人 / 45 项目**；新增 5 项（#11/#12/#16/#18/#69）及关键词/原文位置见统计报告。
 
 ## 1. 主仓库与版本
 
