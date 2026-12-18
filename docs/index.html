@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NGA 安价统计 · 把散落在楼层里的安价，收拢成一份可核对的报告</title>
+  <meta name="description" content="NGA 安价统计：按楼层或北京时间筛选帖子回复，汇总安价参与者、安价项目、次数与结果，处理重复、无效与缺失楼层。支持油猴脚本与命令行。">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --paper: #f6efe3; --paper-deep: #ede2d0; --surface: #fffdf8; --surface-2: #fbf7ee;
+      --ink: #2b211a; --ink-2: #4a3b30; --muted: #7c6c5d; --line: #e4d8c6; --line-strong: #d2c2aa;
+      --brand: #c1462c; --brand-deep: #9c311c; --brand-soft: #f8e6df; --jade: #2e6c5a; --jade-soft: #e2f0ea;
+      --amber: #a26516; --amber-soft: #f9efd9; --shadow: 0 24px 70px rgba(42, 26, 14, .18);
+      --serif: "STZhongsong", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif;
+      --sans: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); line-height: 1.7; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+    body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background:
+      radial-gradient(900px 480px at 85% -5%, rgba(255,255,255,.85), transparent 60%),
+      radial-gradient(700px 520px at -5% 30%, rgba(228, 205, 170, .38), transparent 65%),
+      radial-gradient(700px 520px at 100% 90%, rgba(226, 196, 158, .22), transparent 60%); }
+    a { color: var(--brand-deep); text-decoration: none; }
+    a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    code { font-family: var(--mono); font-size: .88em; background: var(--paper-deep); color: #6f3a24; padding: 2px 6px; border-radius: 6px; }
+    img { max-width: 100%; height: auto; display: block; }
+    .wrap { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
+    .nav { position: sticky; top: 0; z-index: 50; background: rgba(246, 239, 227, .88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid rgba(210, 194, 170, .55); }
+    .nav-inner { display: flex; align-items: center; gap: 20px; height: 64px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 700; letter-spacing: .03em; font-size: 16px; text-decoration: none !important; white-space: nowrap; }
+    .seal { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; background: linear-gradient(145deg, #d45a3d, #a5341e); color: #fff7ea; font-family: var(--serif); font-size: 20px; font-weight: 700; box-shadow: inset 0 0 0 1.5px rgba(255, 247, 237, .45); flex: 0 0 auto; }
+    .nav-links { display: flex; align-items: center; gap: 22px; margin-left: auto; font-size: 14px; }
+    .nav-links a { color: var(--ink-2); font-weight: 600; }
+    .nav-links a:hover { color: var(--brand-deep); text-decoration: none; }
+    .nav-cta { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; background: var(--ink); color: #fff8ee !important; font-size: 13px; font-weight: 600; text-decoration: none !important; }
+    .nav-cta:hover { background: #3a2a20; }
+
+    .hero { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 46px; align-items: center; padding: 62px 0 46px; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; letter-spacing: .08em; color: var(--brand-deep); background: var(--brand-soft); border: 1px solid #e8c3b7; border-radius: 999px; padding: 4px 12px; margin: 0 0 18px; }
+    h1 { margin: 0 0 16px; font-family: var(--serif); font-weight: 700; font-size: clamp(32px, 4.2vw, 50px); line-height: 1.22; letter-spacing: .02em; color: var(--ink); }
+    h1 em { font-style: normal; color: var(--brand-deep); }
+    .lead { margin: 0 0 24px; color: var(--ink-2); font-size: 16px; line-height: 1.85; max-width: 34em; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 9px 20px; border-radius: 12px; font-weight: 700; font-size: 14.5px; text-decoration: none !important; transition: transform .15s ease, box-shadow .15s ease, background .15s ease; border: 1px solid transparent; cursor: pointer; }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary { background: linear-gradient(180deg, #d25438, var(--brand)); color: #fffaf3; border-color: var(--brand-deep); box-shadow: 0 8px 20px rgba(156, 49, 28, .26), inset 0 1px 0 rgba(255, 255, 255, .22); }
+    .btn-primary:hover { box-shadow: 0 11px 24px rgba(156, 49, 28, .32); }
+    .btn-ghost { background: var(--surface); color: var(--ink-2); border-color: var(--line-strong); }
+    .btn-ghost:hover { background: #fff; }
+    .meta-line { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-size: 12.5px; }
+    .meta-line span { display: inline-flex; align-items: center; gap: 6px; }
+    .meta-line span::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--jade); }
+
+    .frame { position: relative; background: #fffdf8; border: 1px solid rgba(255, 248, 236, .85); border-radius: 20px; padding: 10px; box-shadow: var(--shadow); }
+    .frame::before { content: ""; position: absolute; inset: 18px -14px -16px 26px; background: linear-gradient(140deg, rgba(193, 70, 44, .16), rgba(46, 108, 90, .1)); border-radius: 24px; z-index: -1; filter: blur(2px); }
+    .frame img { border-radius: 12px; border: 1px solid var(--line); }
+    .frame-caption { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 6px 1px; color: var(--muted); font-size: 12px; }
+    .frame-caption strong { color: var(--ink-2); font-weight: 600; }
+
+    .install { padding: 8px 0 10px; }
+    .install-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; box-shadow: 0 4px 18px rgba(52, 36, 22, .06); display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 14px 22px; align-items: start; }
+    .install-head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+    .install-head h2 { margin: 0; font-family: var(--serif); font-size: 19px; letter-spacing: .03em; }
+    .install-head span { color: var(--muted); font-size: 13px; }
+    .channel { min-width: 0; }
+    .channel-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
+    .channel-title small { font-weight: 400; color: var(--muted); font-size: 11.5px; }
+    .link-box { display: flex; align-items: stretch; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: #fffefb; }
+    .link-box code { flex: 1 1 auto; display: block; min-width: 0; padding: 8px 10px; background: transparent; color: var(--ink-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 0; }
+    .copy-btn { flex: 0 0 auto; border: 0; border-left: 1px solid var(--line); background: var(--surface-2); color: var(--brand-deep); font: inherit; font-size: 12px; font-weight: 700; padding: 0 12px; cursor: pointer; }
+    .copy-btn:hover { background: var(--brand-soft); }
+    .channel-links { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; font-size: 12.5px; font-weight: 600; }
+
+    section.block { padding: 54px 0 6px; }
+    .section-kicker { margin: 0 0 6px; color: var(--brand-deep); font-size: 12.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+    .section-title { margin: 0 0 10px; font-family: var(--serif); font-size: clamp(24px, 3vw, 32px); line-height: 1.3; letter-spacing: .03em; }
+    .section-lead { margin: 0 0 24px; color: var(--ink-2); max-width: 44em; font-size: 14.5px; }
+    .features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .feature { background: rgba(255, 253, 248, .76); border: 1px solid var(--line); border-radius: 15px; padding: 18px 18px 16px; transition: transform .16s ease, box-shadow .16s ease; }
+    .feature:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(52, 36, 22, .08); }
+    .feature-no { display: inline-flex; align-items: center; justify-content: center; width: 27px; height: 27px; border-radius: 8px; background: var(--paper-deep); color: var(--brand-deep); font-weight: 700; font-size: 12px; margin-bottom: 10px; }
+    .feature h3 { margin: 0 0 5px; font-size: 15.5px; letter-spacing: .01em; }
+    .feature p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.75; }
+
+    .showcase { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; align-items: stretch; }
+    .shot { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 10px; box-shadow: 0 4px 18px rgba(52, 36, 22, .06); display: flex; flex-direction: column; gap: 8px; }
+    .shot img { border-radius: 10px; border: 1px solid var(--line); }
+    .shot figcaption { padding: 0 4px 2px; color: var(--muted); font-size: 12.5px; }
+    .shot figcaption strong { color: var(--ink-2); }
+    .phone-row { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 30px; align-items: center; margin-top: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px 24px; }
+    .phone { max-width: 268px; margin: 0 auto; border-radius: 26px; padding: 8px; background: #2a1d15; box-shadow: 0 18px 40px rgba(34, 22, 13, .26); }
+    .phone img { border-radius: 19px; }
+    .phone-copy h3 { margin: 0 0 8px; font-family: var(--serif); font-size: 21px; letter-spacing: .03em; }
+    .phone-copy p { margin: 0 0 8px; color: var(--ink-2); font-size: 13.5px; }
+    .checklist { list-style: none; padding: 0; margin: 12px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 16px; font-size: 13px; color: var(--ink-2); }
+    .checklist li { padding-left: 18px; position: relative; }
+    .checklist li::before { content: ""; position: absolute; left: 0; top: 7px; width: 9px; height: 5px; border-left: 2px solid var(--jade); border-bottom: 2px solid var(--jade); transform: rotate(-45deg); }
+
+    .rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .rule-card { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; padding: 18px 18px 16px; }
+    .rule-card.is-yes { border-top: 3px solid var(--jade); }
+    .rule-card.is-no { border-top: 3px solid #cf9b4f; }
+    .rule-card h3 { margin: 0 0 10px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    .rule-tag { display: inline-flex; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .is-yes .rule-tag { background: var(--jade-soft); color: #1f5345; }
+    .is-no .rule-tag { background: var(--amber-soft); color: #7a4c10; }
+    .rule-card ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--ink-2); }
+    .rule-card li { position: relative; padding-left: 14px; }
+    .rule-card li::before { content: ""; position: absolute; left: 1px; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--brand); }
+    .is-no .rule-card li::before, .rule-card.is-no li::before { background: #c58c42; }
+
+    .edge-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .edge { background: rgba(255, 253, 248, .72); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 12px; }
+    .edge h4 { margin: 0 0 4px; font-size: 13.5px; }
+    .edge p { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.7; }
+
+    .docs-row { display: grid; grid-template-columns: 1.05fr .95fr; gap: 16px; align-items: start; }
+    .doc-card { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; padding: 18px 18px 16px; }
+    .doc-card h3 { margin: 0 0 8px; font-size: 15px; }
+    .doc-card p { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; }
+    .doc-links { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 13px; font-weight: 600; }
+    pre { margin: 0; background: #2a1d15; color: #f8efe3; border-radius: 11px; padding: 12px 13px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.65; }
+    pre .c { color: #c8b39c; }
+    pre .g { color: #a7d7c5; }
+
+    footer { margin-top: 56px; border-top: 1px solid var(--line-strong); padding: 22px 0 34px; color: var(--muted); font-size: 12.5px; }
+    .footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    .footer-links a { color: var(--ink-2); font-weight: 600; }
+    .toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px); background: #2b1e16; color: #fff8ee; padding: 8px 16px; border-radius: 999px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; z-index: 90; box-shadow: 0 10px 26px rgba(30, 20, 12, .28); }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (max-width: 960px) {
+      .hero { grid-template-columns: 1fr; gap: 30px; padding-top: 42px; }
+      .install-panel { grid-template-columns: 1fr 1fr; }
+      .features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .showcase { grid-template-columns: 1fr; }
+      .edge-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .docs-row { grid-template-columns: 1fr; }
+      .nav-links a:not(.nav-cta) { display: none; }
+    }
+    @media (max-width: 640px) {
+      .wrap { width: min(100% - 28px, 1120px); }
+      .hero { padding: 30px 0 26px; }
+      .lead { font-size: 15px; }
+      .install-panel { grid-template-columns: 1fr; padding: 15px 14px; }
+      .features { grid-template-columns: 1fr; }
+      .rules { grid-template-columns: 1fr; }
+      .edge-grid { grid-template-columns: 1fr; }
+      .phone-row { grid-template-columns: 1fr; padding: 18px 14px; gap: 16px; }
+      .checklist { grid-template-columns: 1fr; }
+      section.block { padding-top: 40px; }
+      .nav-links { gap: 12px; }
+      .frame { padding: 7px; border-radius: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top"><span class="seal">安</span><span>NGA 安价统计</span></a>
+      <nav class="nav-links" aria-label="页面导航">
+        <a href="#features">功能</a>
+        <a href="#showcase">界面</a>
+        <a href="#rules">识别规则</a>
+        <a href="#docs">文档</a>
+        <a class="nav-cta" href="https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js">安装脚本</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="wrap">
+      <section class="hero">
+        <div>
+          <p class="eyebrow">NGA 安科 · 安价统计工具 · v1.0.0</p>
+          <h1>把散落在楼层里的安价，<br>收拢成一份<em>可核对</em>的报告。</h1>
+          <p class="lead">输入帖子地址或 TID，按楼层或北京时间筛选。自动识别安价，汇总参与者、项目与次数，核验结果记录，并把重复、无效、缺失楼层和隐藏内容逐条说明。油猴脚本与命令行都只做只读统计。</p>
+          <div class="actions">
+            <a class="btn btn-primary" href="https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js">安装油猴脚本</a>
+            <a class="btn btn-ghost" href="https://github.com/kvassjuice/nga-anjia-stats">查看 GitHub 仓库</a>
+            <a class="btn btn-ghost" href="https://github.com/kvassjuice/nga-anjia-stats/blob/main/README.md">阅读使用说明</a>
+          </div>
+          <div class="meta-line"><span>只读 GET，不回复帖子</span><span>数据只在本机处理</span><span>默认 300ms 请求间隔</span><span>桌面与手机均可用</span></div>
+        </div>
+        <figure class="frame" style="margin:0">
+          <img src="assets/screenshots/desktop-overview-full.png" width="1080" height="675" alt="NGA 安价统计桌面界面：总览、摘要卡与高频项目柱状图">
+          <figcaption class="frame-caption"><strong>总览</strong><span>合成测试帖 TID 990001 · 43 条有效安价 · 17 位参与者 · 36 个项目</span></figcaption>
+        </figure>
+      </section>
+
+      <section class="install" id="install" aria-labelledby="install-title">
+        <div class="install-panel">
+          <div class="install-head">
+            <h2 id="install-title">选择安装渠道</h2>
+            <span>需要先安装 Tampermonkey、Violentmonkey 或 ScriptCat；打开链接后按脚本管理器提示安装，刷新 NGA 帖子页即可。</span>
+          </div>
+          <div class="channel">
+            <div class="channel-title"><span>GitHub Release</span><small>推荐 · 始终最新</small></div>
+            <div class="link-box"><code id="url-github">https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-github">复制</button></div>
+            <div class="channel-links"><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js">直接安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.0.0">查看 v1.0.0 发布说明</a></div>
+          </div>
+          <div class="channel">
+            <div class="channel-title"><span>jsDelivr</span><small>固定版本 v1.0.0</small></div>
+            <div class="link-box"><code id="url-jsdelivr">https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.0.0/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-jsdelivr">复制</button></div>
+            <div class="channel-links"><a href="https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.0.0/dist/nga-anjia-stats.user.js">从 jsDelivr 安装 →</a></div>
+          </div>
+          <div class="channel">
+            <div class="channel-title"><span>Statically</span><small>备用 CDN · 固定版本</small></div>
+            <div class="link-box"><code id="url-statically">https://cdn.statically.io/gh/kvassjuice/nga-anjia-stats/v1.0.0/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-statically">复制</button></div>
+            <div class="channel-links"><a href="https://cdn.statically.io/gh/kvassjuice/nga-anjia-stats/v1.0.0/dist/nga-anjia-stats.user.js">从 Statically 安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/tree/main/dist">查看 dist 构建产物</a></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="features">
+        <p class="section-kicker">Features</p>
+        <h2 class="section-title">从输入帖子到导出报告，每一步都可核对</h2>
+        <p class="section-lead">不是简单地把含“安价”二字的楼层堆在一起，而是把提交、项目归并、结果关联与异常分开处理，让统计口径清晰、可解释。</p>
+        <div class="features">
+          <article class="feature"><span class="feature-no">01</span><h3>地址与范围</h3><p>支持 TID、NGA 各镜像链接、分享文案；楼层范围只读取相关页面，时间范围按北京时间闭区间过滤，设置结束时间可提前停止。</p></article>
+          <article class="feature"><span class="feature-no">02</span><h3>更稳的安价识别</h3><p>兼容“第一个安价：”“强化安价：”“安价人物/装备/道具”等写法；剔除引用、代码块、图片与讨论句，不被征集和统计楼干扰。</p></article>
+          <article class="feature"><span class="feature-no">03</span><h3>按项目归并</h3><p>按“名/名称/名字：”行或首行精要归并同一项目：不同参与者同名提交合并累计次数，同一参与者重复提交默认只计一次并标明来源。</p></article>
+          <article class="feature"><span class="feature-no">04</span><h3>结果有据可查</h3><p>识别“安价结果：”“抽中：”“最终抽中：”等明确标记，展示候选池并把“抽中”关联到最近未解决候选池；不猜测 NGA 骰点值。</p></article>
+          <article class="feature"><span class="feature-no">05</span><h3>异常单独成页</h3><p>重复读取、重复提交、空内容与占位、缺失楼层（抽楼/隐藏）、缺失时间/楼层/作者与未解析结果楼，全部给出原因与楼层入口。</p></article>
+          <article class="feature"><span class="feature-no">06</span><h3>可带走的结果</h3><p>一键复制 Markdown，下载 Markdown / CSV / JSON。CSV 带 BOM、防公式注入；命令行与油猴脚本共用同一套核心与口径。</p></article>
+        </div>
+      </section>
+
+      <section class="block" id="showcase">
+        <p class="section-kicker">Interface</p>
+        <h2 class="section-title">一份报告，六个视角</h2>
+        <p class="section-lead">总览看全局，参与者看谁投了什么，安价项目看聚合与中选，结果看候选与结论，异常看被处理的问题，明细逐条核对原文。</p>
+        <div class="showcase">
+          <figure class="shot" style="margin:0"><img src="assets/screenshots/desktop-participants.png" alt="参与者汇总表格与中选标记" loading="lazy"><figcaption><strong>参与者</strong>：次数、占比、项目与楼层链接；中选项目直接标记。</figcaption></figure>
+          <figure class="shot" style="margin:0"><img src="assets/screenshots/desktop-results.png" alt="结果记录与骰点候选池" loading="lazy"><figcaption><strong>结果</strong>：跨楼关联中选标记，候选池与未匹配项都清楚写明。</figcaption></figure>
+        </div>
+        <div class="phone-row">
+          <div class="phone"><img src="assets/screenshots/mobile-overview.png" alt="手机视口下的安价统计总览" loading="lazy"></div>
+          <div class="phone-copy">
+            <h3>在手机上也能顺手核对</h3>
+            <p>面板在小屏幕上铺满视口、输入框单列排布、标签自动换行、表格可横向滚动，不会把 NGA 页面撑宽。桌面端的表单、状态与结果在刷新前会保留。</p>
+            <ul class="checklist">
+              <li>Shadow DOM 隔离样式，不污染原页面</li>
+              <li>Esc 关闭，重新打开结果仍在</li>
+              <li>运行中可随时取消，不发半成品</li>
+              <li>高级设置恢复默认不影响当前筛选</li>
+              <li>请求失败给出可操作的中文提示</li>
+              <li>配置自动记忆，下次打开即用</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="rules">
+        <p class="section-kicker">Rules</p>
+        <h2 class="section-title">口径写在明处</h2>
+        <p class="section-lead">标准模式覆盖社区常见写法；需要更严格或更特殊时，可切换严格模式或自定义正则。下列规则与脚本、报告、文档保持一致。</p>
+        <div class="rules">
+          <div class="rule-card is-yes">
+            <h3><span class="rule-tag">计入</span>会被识别为安价</h3>
+            <ul>
+              <li><code>安价：内容</code>、<code>安价: 内容</code>，可带“第一个”“自己的”“强化”“强化兑换”等前缀</li>
+              <li>编号行 <code>1、安价：选项A</code>；同楼多个触发词分别计数</li>
+              <li>类别写法：<code>安价人物：xxx</code>、<code>安价装备：</code>、<code>安价武器和道具</code> 等</li>
+              <li>自定义正则模式：第一个捕获组为安价内容</li>
+              <li>楼主发布的 <code>抽中：xxx</code>、<code>安价结果：xxx</code> 等作为结果，而不是提交</li>
+            </ul>
+          </div>
+          <div class="rule-card is-no">
+            <h3><span class="rule-tag">排除</span>不会被误计</h3>
+            <ul>
+              <li>引用块、代码块里的“安价：”（例如引用他人选项）</li>
+              <li>图片、表情代码；只有图片的“安价：”判为无效空内容</li>
+              <li>讨论句：“我觉得没必要安价……”“只能安价血统+步枪了”</li>
+              <li>征集/统计通知：“安价角色池抽取”“安价强化统计楼”“开启安价：主题”</li>
+              <li>空内容与占位：<code>安价：？</code>、<code>待补充</code>、<code>占楼</code>，列入异常但不计数</li>
+            </ul>
+          </div>
+        </div>
+        <div class="edge-grid">
+          <div class="edge"><h4>重复提交</h4><p>同一参与者 + 同一项目默认只计首次，异常页标明“第几楼重复了第几楼”；可关闭去重保留全部。</p></div>
+          <div class="edge"><h4>缺失楼层</h4><p>按页槽位比对，报告“缺失楼层号”；被抽或隐藏的楼层没有正文，不会假设计数为零。</p></div>
+          <div class="edge"><h4>骰点与结果</h4><p>NGA 骰点值不随接口正文返回。“[dice] + 编号候选”记为候选池，等待明确的“抽中：xxx”，不猜测。</p></div>
+          <div class="edge"><h4>访客与用户名</h4><p>访客或隐私设置下 NGA 可能隐藏用户名，参与者显示为 UID 并给出说明；登录后重新统计即可。</p></div>
+        </div>
+      </section>
+
+      <section class="block" id="docs">
+        <p class="section-kicker">Docs &amp; CLI</p>
+        <h2 class="section-title">看得见的界面，也有一致的命令行</h2>
+        <div class="docs-row">
+          <div class="doc-card">
+            <h3>文档与验证记录</h3>
+            <p>配置项、安价格式、真实帖子测试与分发校验全部公开在仓库中；遇到误计或漏计，先看“格式指南”的边界说明。</p>
+            <div class="doc-links">
+              <a href="https://github.com/kvassjuice/nga-anjia-stats/blob/main/README.md">README</a>
+              <a href="https://github.com/kvassjuice/nga-anjia-stats/blob/main/docs/configuration.md">配置说明</a>
+              <a href="https://github.com/kvassjuice/nga-anjia-stats/blob/main/docs/format-guide.md">格式与识别规则</a>
+              <a href="https://github.com/kvassjuice/nga-anjia-stats/blob/main/docs/testing.md">测试记录</a>
+              <a href="https://github.com/kvassjuice/nga-anjia-stats/blob/main/CHANGELOG.md">更新日志</a>
+            </div>
+          </div>
+          <div class="doc-card">
+            <h3>命令行示例</h3>
+            <p>需要 Node.js 20+，无需登录；在仓库根目录运行构建产物即可生成同口径报告。</p>
+<pre><span class="c"># 统计第 21–59 楼并写出 Markdown 报告</span>
+<span class="g">node</span> dist/nga-anjia-stats.cli.mjs -t 43408629 \
+  --floor-from 21 --floor-to 59 -f md -o report.md
+
+<span class="c"># 按北京时间筛选并导出 CSV</span>
+<span class="g">node</span> dist/nga-anjia-stats.cli.mjs -t 43408629 \
+  --from "2025-03-01 00:00" --to "2025-03-02 00:00" \
+  -f csv -o anjia.csv</pre>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <div>NGA 安价统计 v1.0.0 · MIT License · 与 NGA 官方无关，请遵守论坛规则使用。</div>
+      <div class="footer-links">
+        <a href="https://github.com/kvassjuice/nga-anjia-stats">GitHub</a>
+        <a href="https://github.com/kvassjuice/nga-anjia-stats/issues">问题反馈</a>
+        <a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.0.0">v1.0.0 Release</a>
+      </div>
+    </div>
+  </footer>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      var toast = document.getElementById('toast');
+      var timer = null;
+      function showToast(text) {
+        toast.textContent = text;
+        toast.classList.add('show');
+        clearTimeout(timer);
+        timer = setTimeout(function () { toast.classList.remove('show'); }, 2200);
+      }
+      document.addEventListener('click', function (event) {
+        var btn = event.target.closest ? event.target.closest('.copy-btn') : null;
+        if (!btn) return;
+        var target = document.getElementById(btn.getAttribute('data-copy'));
+        if (!target) return;
+        var text = target.textContent.trim();
+        var done = function () { showToast('链接已复制'); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, function () { fallback(text, done); });
+        } else {
+          fallback(text, done);
+        }
+      });
+      function fallback(text, done) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); done(); } catch (e) { showToast('复制失败，请手动选择链接'); }
+        ta.remove();
+      }
+    })();
+  </script>
+</body>
+</html>

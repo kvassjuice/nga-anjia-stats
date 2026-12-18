@@ -1,0 +1,32 @@
+{
+  "name": "nga-anjia-stats",
+  "version": "1.0.0",
+  "description": "NGA 安价统计：按楼层/时间筛选并汇总帖子内的安价参与者、项目、次数与结果（油猴脚本 + CLI）",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "kvassjuice",
+  "homepage": "https://github.com/kvassjuice/nga-anjia-stats",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kvassjuice/nga-anjia-stats.git"
+  },
+  "bin": {
+    "nga-anjia-stats": "bin/nga-anjia-stats.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/unit/*.test.js",
+    "test:live": "node --test tests/live/*.test.js",
+    "test:e2e": "node tests/e2e/run-e2e.mjs",
+    "test:all": "npm run build && npm test && npm run test:e2e",
+    "demo:serve": "node scripts/demo-server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.50.0"
+  }
+}
