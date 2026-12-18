@@ -33,8 +33,10 @@
 | --- | --- | --- |
 | GitHub Release | [nga-anjia-stats.user.js](https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js) | 始终指向最新正式版 |
 | jsDelivr（固定版本） | [v1.0.0 / nga-anjia-stats.user.js](https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.0.0/dist/nga-anjia-stats.user.js) | 全球 CDN 加速 |
-| Statically（固定版本） | [v1.0.0 / nga-anjia-stats.user.js](https://cdn.statically.io/gh/kvassjuice/nga-anjia-stats/v1.0.0/dist/nga-anjia-stats.user.js) | 备用 CDN |
+| RawGithack（固定版本） | [v1.0.0 / nga-anjia-stats.user.js](https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.0.0/dist/nga-anjia-stats.user.js) | 第二个独立 CDN 分发站点 |
 | GitHub Pages 安装页 | [kvassjuice.github.io/nga-anjia-stats](https://kvassjuice.github.io/nga-anjia-stats/) | 图文介绍与一键安装入口 |
+
+> jsDelivr 的 Fastly / Gcore / jsdmirror 线路同样可以分发同一文件，例如 `https://fastly.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.0.0/dist/nga-anjia-stats.user.js`。各渠道完整性与校验结果见 [docs/publishing.md](docs/publishing.md)。
 
 > 安装后脚本会在 `bbs.nga.cn`、`ngabbs.com`、`nga.178.com`、`g.nga.cn`、`nga.donews.com` 等 NGA 帖子页（`read.php*`）生效。首次安装后请刷新已打开的帖子页。
 
