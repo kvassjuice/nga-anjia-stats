@@ -1,8 +1,25 @@
 # 发布与分发验证
 
-本文档记录 **v1.2.0** 的发布位置、各分发渠道的实测结果、校验和，以及 Greasy Fork / OpenUserJS 两个脚本站点的发布状态。验证时间为 2026-12-18（北京时间），所有下载均从公网地址实测并比对 SHA-256。
+本文档记录各版本发布位置、各分发渠道的实测结果、校验和，以及 Greasy Fork / OpenUserJS 两个脚本站点的发布状态。验证时间以各节标注为准（北京时间），所有下载均从公网地址实测并比对 SHA-256。
 
-## 0. 当前版本 v1.1.1（2026-12-19）
+## 当前版本 v1.2.1（2026-12-19）
+
+修复版：NGA 偶发截断 JSON 响应（HTTP 200、结尾断在字段中间）导致「响应解析失败」。解析器现在区分 JSON 截断 / HTML 风控页 / 普通非法 JSON；截断错误按 1s/2s/4s/8s 指数退避重试 4 次 + 15 秒冷却（`parseRetries` / `parseCooldownMs` 可调），CLI 侧复发时重新握手更换访客会话。统计口径与结果与 v1.2.0 一致（48039568：45 条 / 44 人 / 45 项目）。
+
+| 项目 | 地址 / 值 |
+| --- | --- |
+| Release | <https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.1>（Release ID `488527702`） |
+| 标签 / 发布提交 | `v1.2.1` / `164c69d`（`fix: v1.2.1 截断响应识别与更长退避的专项重试`） |
+| 一键直装 | <https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js> |
+| jsDelivr（固定版本） | <https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.1/dist/nga-anjia-stats.user.js> |
+| RawGithack（固定版本） | <https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.1/dist/nga-anjia-stats.user.js> |
+| 本地构建 SHA-256 | `feda433fa34aafd29c08534a0d867b256f7cb13cf60fd4d17f863b530c46a219`（267,691 字节） |
+| Greasy Fork | 待更新至 1.2.1（脚本 611620） |
+| OpenUserJS | 仍待补发：登录接口按 IP 限流（每 24 小时 1 次） |
+
+验证：单元/集成 82/82；E2E Chrome 全流程通过；真实 NGA 只读 4/4；48039568 全帖 32 页端到端 CLI 通过。
+
+## v1.2.0（2026-12-19）
 
 修复版：启动按钮对比度；NGA 内联 `Reply to [pid=...]` 引用加权；楼主发起安价的征集规则与“安价结果可能修改”误判。
 
