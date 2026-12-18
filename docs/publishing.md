@@ -36,10 +36,12 @@
 
 | 站点 | 状态 | 说明 |
 | --- | --- | --- |
-| Greasy Fork | **等待用户登录后发布** | 站点未提供公开的脚本发布 API；创建/更新脚本必须登录账号，且注册表单启用了 reCAPTCHA Enterprise 人机验证（需邮箱确认），脚本发布页同样需要登录态。本次没有用户的 Greasy Fork 凭据，也没有绕过人机验证或擅自注册账号。 |
-| OpenUserJS | **等待用户登录后发布** | 站点仅支持通过 GitHub / Google / Imgur / Reddit / Steam 等第三方 OAuth 登录（`/register` 会跳转到 `/auth/`），无本地账号密码或可直接提交脚本的公开令牌接口；本次可用的 GitHub 凭据只能调用 API，不能建立网页登录态。另外测试期间该站多次返回 `503 We are very busy right now`，需在可访问时段发布。 |
+| **Greasy Fork** | **已发布（1.1.0）** | 脚本页：<https://greasyfork.org/zh-CN/scripts/611620>；安装地址：<https://update.greasyfork.org/scripts/611620/NGA%20%E5%AE%89%E4%BB%B7%E7%BB%9F%E8%AE%A1.user.js>（实测 HTTP 200，`text/javascript; charset=utf-8`，255,364 字节，含 `@version 1.1.0` 与全部 v1.1.0 代码）。发布时做了两处元数据适配：① 去掉指向 GitHub 的 `@downloadURL` / `@updateURL`，由 Greasy Fork 自动改写为站点自己的更新地址；② 补充 `@description:en`（只有 `@name:en` 缺少英文描述时，Greasy Fork 校验会报“@description:en 不能为空字符”）。功能代码与 `dist/nga-anjia-stats.user.js` 完全一致。 |
+| OpenUserJS | **待补发（登录限流）** | 已确认 `kvassjuice` 账号存在并进入登录页，完成 hCaptcha 后站点返回 `429 Too many requests. Please retry after approximately 86460 seconds.`。核对 OpenUserJS 源码：`POST /auth/` 挂有 `authCapLimiter`（`max: 1`，`waitAuthCapMin.pro = 1440` 分钟，另有 1 分钟余量，按 IP 计数，`resetExpireDateOnChange: true` 滚动重置），即同一 IP 每 24 小时只允许 1 次登录尝试；**在窗口重置前反复点击登录会顺延窗口**。按 429 提示推算，重置时间约为 **2026-12-19 23:14（北京时间）**，届时再登录并上传。 |
 
-发布所需材料已就绪：最终脚本 `dist/nga-anjia-stats.user.js`（`@version 1.1.0`，含完整的名称、描述、命名空间、许可、主页、支持地址、更新地址与授权声明）、`nga-anjia-stats.meta.js`、界面截图与 README 描述。只要在隔离的浏览器会话中完成这两个站点的登录（不触碰用户日常浏览器配置），即可自动完成上传、填写简介与版本说明并验证脚本页面。
+- Greasy Fork 版本与 GitHub `dist` 的差异仅限上述两处元数据，SHA-256 自然不同（GF 版本 255,364 字节）；GF 页面显示版本 1.1.0、MIT、249.2 KB、作者 kvassjuice，简介与功能列表已按中文 Markdown 渲染。
+- `scripts/build.mjs` 已补上 `@description:en`，后续版本重新构建即可直接上传 Greasy Fork（GitHub 附件仍保留 `@downloadURL` / `@updateURL`）。
+- OpenUserJS 补发时直接使用 Greasy Fork 同源的适配版脚本（去除外部更新地址、保留 `@description:en`）；发布成功后在此补充脚本页与安装地址。
 
 ## 3. 附件与校验和
 

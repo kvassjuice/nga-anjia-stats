@@ -43,8 +43,8 @@
 | jsDelivr（固定版本） | [v1.1.0 / nga-anjia-stats.user.js](https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.1.0/dist/nga-anjia-stats.user.js) | 全球 CDN 加速 |
 | RawGithack（固定版本） | [v1.1.0 / nga-anjia-stats.user.js](https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.1.0/dist/nga-anjia-stats.user.js) | 备用 CDN |
 | GitHub Pages 安装页 | [kvassjuice.github.io/nga-anjia-stats](https://kvassjuice.github.io/nga-anjia-stats/) | 图文介绍与一键安装入口 |
-
-<!-- SCRIPT_SITES -->
+| **Greasy Fork** | [NGA 安价统计](https://greasyfork.org/zh-CN/scripts/611620) | 用户脚本站点，脚本页含中文说明与更新记录；安装与自动更新由 Greasy Fork 托管 |
+| OpenUserJS | 待发布 | 登录接口当前对本机 IP 触发 24 小时认证限流，窗口重置后补发 |
 
 > 各渠道的实测结果与 SHA-256 见 [docs/publishing.md](docs/publishing.md)。
 
