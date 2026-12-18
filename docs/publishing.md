@@ -14,10 +14,10 @@
 | jsDelivr（固定版本） | <https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.1/dist/nga-anjia-stats.user.js> |
 | RawGithack（固定版本） | <https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.1/dist/nga-anjia-stats.user.js> |
 | 本地构建 SHA-256 | `feda433fa34aafd29c08534a0d867b256f7cb13cf60fd4d17f863b530c46a219`（267,691 字节） |
-| Greasy Fork | 待更新至 1.2.1（脚本 611620） |
+| Greasy Fork | <https://greasyfork.org/zh-CN/scripts/611620>（已更新至 1.2.1；已配置源代码自动同步：代码源为 `raw.githubusercontent.com/kvassjuice/nga-anjia-stats/main/dist/nga-anjia-stats.user.js`，附加说明源为 `docs/greasyfork-additional-info.md`，Markdown 渲染，后续推送到 main 即自动同步） |
 | OpenUserJS | 仍待补发：登录接口按 IP 限流（每 24 小时 1 次） |
 
-验证：单元/集成 82/82；E2E Chrome 全流程通过；真实 NGA 只读 4/4；48039568 全帖 32 页端到端 CLI 通过。
+验证：单元/集成 82/82；E2E Chrome 全流程通过；真实 NGA 只读 4/4；48039568 全帖 32 页端到端 CLI 通过。Greasy Fork 实测：安装地址返回 `@version 1.2.1`（265,616 字节，GF 改写元数据后），脚本页含「v1.2.1 更新」说明（同步自 `docs/greasyfork-additional-info.md`）。
 
 ## v1.2.0（2026-12-19）
 
