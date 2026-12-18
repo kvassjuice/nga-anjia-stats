@@ -2,7 +2,7 @@
 // @name         NGA 安价统计
 // @name:en      NGA Anjia Stats
 // @namespace    https://github.com/kvassjuice/nga-anjia-stats
-// @version      1.1.1
+// @version      1.2.0
 // @description  统计 NGA 帖子内的安价：按楼层/时间/近 N 天小时筛选，生成可直接复制的编号列表，识别加权安价与结果，汇总参与者、项目/次数/权重，处理重复、无效与缺失信息，支持 Markdown / CSV / JSON 导出。
 // @description:en  Read-only statistics for "anjia" posts in NGA threads: filter by floor, Beijing time, or recent N days/hours; build a time-ordered numbered list ready to copy; parse weighted entries and results; aggregate participants, items, counts and weights; handle duplicates, invalid and missing data; export Markdown / CSV / JSON.
 // @author       kvassjuice

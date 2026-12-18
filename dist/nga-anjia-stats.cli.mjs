@@ -14,7 +14,7 @@ var __export = (target, all) => {
 var VERSION, PRODUCT_NAME, GENERATOR, NGA_HOSTS, DEFAULT_BASE_URL, BEIJING_OFFSET_SECONDS, DEFAULT_PAGE_SIZE, MAX_PAGES_LIMIT, MAX_CONTENT_CHARS, DEFAULT_CONFIG, RESULT_AUTHOR_MODES, MATCH_MODES;
 var init_constants = __esm({
   "src/core/constants.js"() {
-    VERSION = "1.1.1";
+    VERSION = "1.2.0";
     PRODUCT_NAME = "NGA 安价统计";
     GENERATOR = `${PRODUCT_NAME} v${VERSION}`;
     NGA_HOSTS = [
@@ -1047,6 +1047,20 @@ function detectLineTriggers(line, allowCategory) {
       }
     }
   }
+  for (const [triggerRe, kind] of [[TRIVIA_TRIGGER_RE, "special"], [STANDALONE_TRIVIA_RE, "special"]]) {
+    triggerRe.lastIndex = 0;
+    while (m = triggerRe.exec(line)) {
+      const prefix = line.slice(0, m.index).trim();
+      if (prefix.length <= 8 && !CALL_WORD_RE.test(prefix)) {
+        triggers.push({
+          startCol: m.index,
+          contentCol: m.index + m[0].length,
+          kind,
+          inline: line.slice(m.index + m[0].length)
+        });
+      }
+    }
+  }
   if (allowCategory) {
     const category = parseCategoryTrigger(line);
     if (category) triggers.push(category);
@@ -1148,7 +1162,7 @@ function extractAnjiaFromText(text, options = {}) {
   }
   return { items, invalid, matchedCount: items.length + invalid.length };
 }
-var QUALIFIER_TOKEN, QUALIFIER_TOKEN_RE, LIST_MARKER_START_RE, COLON_TRIGGER_RE, SLOT_TRIGGER_RE, COPY_TRIGGER_RE, CATEGORY_WORDS, CATEGORY_ALT, CATEGORY_LINE_RE, CALL_WORD_RE, SOLICITATION_RE, PLACEHOLDER_WORDS, PUNCT_ONLY_RE;
+var QUALIFIER_TOKEN, QUALIFIER_TOKEN_RE, LIST_MARKER_START_RE, COLON_TRIGGER_RE, SLOT_TRIGGER_RE, COPY_TRIGGER_RE, TRIVIA_TRIGGER_RE, STANDALONE_TRIVIA_RE, CATEGORY_WORDS, CATEGORY_ALT, CATEGORY_LINE_RE, CALL_WORD_RE, SOLICITATION_RE, PLACEHOLDER_WORDS, PUNCT_ONLY_RE;
 var init_triggers = __esm({
   "src/core/triggers.js"() {
     init_errors();
@@ -1161,6 +1175,8 @@ var init_triggers = __esm({
     COLON_TRIGGER_RE = /安价[ \t]*[：:]/gu;
     SLOT_TRIGGER_RE = /安价[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})[ \t]*[：:]/gu;
     COPY_TRIGGER_RE = /安价[ \t]*副本[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})?[ \t]*[：:]/gu;
+    TRIVIA_TRIGGER_RE = /安价[ \t]*(?:[—–\-~～][ \t]*)?(?:开局|初始|起始|新手)?[ \t]*特典[ \t]*[：:]/gu;
+    STANDALONE_TRIVIA_RE = /^(?:[-*•·][ \t]*)?(?:开局|初始|起始|新手)?特典[ \t]*[：:]/gu;
     CATEGORY_WORDS = [
       "武器",
       "装备",
@@ -2431,6 +2447,7 @@ async function analyzeThread({
         content: item.content,
         label: item.label,
         itemKey: item.key,
+        trigger: item.trigger || null,
         weight: item.weight,
         weightMarkers: item.weightMarkers || [],
         weightSource: item.weightSource || "",
@@ -2474,6 +2491,7 @@ async function analyzeThread({
         key: entry.itemKey,
         label: entry.label,
         content: entry.content,
+        trigger: entry.trigger || null,
         count: 0,
         baseWeight: 0,
         weightBonus: 0,
@@ -2831,6 +2849,7 @@ async function analyzeThread({
       isHost: entry.isHost,
       content: entry.content,
       label: entry.label,
+      trigger: item ? item.trigger : null,
       itemIndex: item ? item.index : null,
       won: Boolean(item && item.won),
       isDuplicate: entry.isDuplicate,

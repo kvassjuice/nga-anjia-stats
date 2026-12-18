@@ -21,6 +21,7 @@ import { createBrowserClient } from '../adapter/browser-client.js';
 import { STYLES } from './styles.js';
 
 const STORAGE_KEY = 'nga-anjia-stats.form.v1';
+const VIEW_KEY = 'nga-anjia-stats.view.v1';
 const SEARCH_ICON = '<span class="aas-btn-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg></span>';
 
 const TEMPLATE = `
@@ -28,13 +29,17 @@ const TEMPLATE = `
   <span class="aas-launcher-dot" aria-hidden="true"></span><span class="aas-launcher-text">安价统计</span>
 </button>
 <div class="aas-overlay" id="aas-overlay" hidden>
-  <section class="aas-panel" id="aas-panel" role="dialog" aria-modal="true" aria-labelledby="aas-title" tabindex="-1">
-    <header class="aas-header">
+  <section class="aas-panel" id="aas-panel" role="dialog" aria-labelledby="aas-title" tabindex="-1">
+    <header class="aas-header" id="aas-header">
       <div class="aas-header-title">
         <h1 id="aas-title">NGA 安价统计</h1>
         <span class="aas-version">v${VERSION}</span>
       </div>
-      <button class="aas-icon-btn" id="aas-close" type="button" aria-label="关闭面板" title="关闭（Esc）">×</button>
+      <div class="aas-header-actions">
+        <button class="aas-header-btn" id="aas-dock" type="button" title="切换停靠位置">停靠</button>
+        <button class="aas-header-btn" id="aas-minimize" type="button" title="最小化/还原面板（保留统计结果）">最小化</button>
+        <button class="aas-icon-btn" id="aas-close" type="button" aria-label="关闭面板" title="关闭（Esc）">×</button>
+      </div>
     </header>
     <div class="aas-body" id="aas-body">
       <form class="aas-query" id="aas-form" novalidate autocomplete="off">
@@ -139,10 +144,11 @@ const TEMPLATE = `
       <div class="aas-message" id="aas-message" role="alert" hidden></div>
       <div class="aas-empty" id="aas-empty">
         <p class="aas-empty-lead">粘贴 NGA 帖子地址或 TID，选择楼层或时间范围，开始统计。</p>
-        <p class="aas-empty-sub">支持 <span class="aas-code">安价：内容</span>、<span class="aas-code">安价人物：内容</span>、<span class="aas-code">安价副本1：内容</span> 等写法；自动去重、识别加权，并生成按时间顺序排列、可直接复制的编号列表。</p>
+        <p class="aas-empty-sub">支持 <span class="aas-code">安价：内容</span>、<span class="aas-code">安价人物：内容</span>、<span class="aas-code">安价副本1：内容</span>、<span class="aas-code">安价特典：内容</span> 等写法；自动去重、识别加权，并生成按时间顺序排列、可直接复制的编号列表。</p>
       </div>
       <div class="aas-results" id="aas-results" hidden></div>
     </div>
+    <div class="aas-resize-handle" id="aas-resize-handle" title="拖动缩放；双击恢复默认大小" aria-hidden="true"></div>
   </section>
 </div>`;
 
@@ -194,6 +200,19 @@ function makeStorage() {
     },
     saveForm(values) {
       setRaw(STORAGE_KEY, JSON.stringify(values));
+    },
+    loadView() {
+      const raw = getRaw(VIEW_KEY);
+      if (!raw) return null;
+      try {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch {
+        return null;
+      }
+    },
+    saveView(values) {
+      setRaw(VIEW_KEY, JSON.stringify(values));
     },
   };
 }
@@ -284,6 +303,10 @@ export function mountAnjiaStats(options = {}) {
   const overlay = $('#aas-overlay');
   const panel = $('#aas-panel');
   const bodyEl = $('#aas-body');
+  const header = $('#aas-header');
+  const dockBtn = $('#aas-dock');
+  const minimizeBtn = $('#aas-minimize');
+  const resizeHandle = $('#aas-resize-handle');
   const closeBtn = $('#aas-close');
   const form = $('#aas-form');
   const threadInput = $('#aas-thread');
@@ -341,6 +364,11 @@ export function mountAnjiaStats(options = {}) {
     toastTimer: null,
     panelOpen: false,
     focusSearch: false,
+    dock: 'free',
+    geometry: null,
+    minimized: false,
+    drag: null,
+    resize: null,
   };
 
   function applyForm(values) {
@@ -394,6 +422,14 @@ export function mountAnjiaStats(options = {}) {
 
   if (currentUrl) useCurrentBtn.hidden = false;
   applyForm(initial);
+
+  const savedView = storage.loadView();
+  state.dock = savedView && ['right', 'left', 'free'].includes(savedView.dock) ? savedView.dock : 'free';
+  state.geometry = sanitizeGeometry(savedView && savedView.geometry, state.dock);
+  state.minimized = Boolean(savedView && savedView.minimized);
+  applyGeometry();
+  updateDockButton();
+  setMinimized(state.minimized, false);
 
   function showToast(message, { error = false } = {}) {
     if (state.toastTimer) clearTimeout(state.toastTimer);
@@ -474,9 +510,94 @@ export function mountAnjiaStats(options = {}) {
     progressText.textContent = text || '';
   }
 
+  function clamp(n, min, max) {
+    return Math.max(min, Math.min(max, n));
+  }
+
+  function defaultGeometry(dock) {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const compact = vw < 700;
+    if (dock === 'right' || dock === 'left') {
+      const width = Math.min(compact ? vw - 16 : 560, vw - 16);
+      const height = vh - 32;
+      return {
+        width, height,
+        left: dock === 'right' ? vw - width - 16 : 16,
+        top: 16,
+      };
+    }
+    const width = Math.min(compact ? vw - 16 : 760, vw - 16);
+    const height = Math.min(compact ? Math.round(vh * 0.72) : 760, vh - 32);
+    return { width, height, left: Math.max(8, vw - width - 24), top: 16 };
+  }
+
+  function sanitizeGeometry(raw, dock) {
+    const base = defaultGeometry(dock);
+    if (!raw || typeof raw !== 'object') return base;
+    const num = (key, fallback) => {
+      const v = Number(raw[key]);
+      return Number.isFinite(v) ? v : fallback;
+    };
+    return {
+      width: num('width', base.width),
+      height: num('height', base.height),
+      left: num('left', base.left),
+      top: num('top', base.top),
+    };
+  }
+
+  function clampGeometry() {
+    const g = state.geometry || defaultGeometry(state.dock);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const minW = Math.min(320, vw - 16);
+    const minH = Math.min(280, vh - 16);
+    g.width = clamp(g.width, minW, vw - 16);
+    g.height = clamp(g.height, minH, vh - 16);
+    g.left = clamp(g.left, 8, Math.max(8, vw - g.width - 8));
+    g.top = clamp(g.top, 8, Math.max(8, vh - g.height - 8));
+    state.geometry = g;
+  }
+
+  function applyGeometry() {
+    clampGeometry();
+    const g = state.geometry;
+    panel.style.left = `${Math.round(g.left)}px`;
+    panel.style.top = `${Math.round(g.top)}px`;
+    panel.style.width = `${Math.round(g.width)}px`;
+    panel.style.height = `${Math.round(g.height)}px`;
+  }
+
+  function saveView() {
+    storage.saveView({ dock: state.dock, geometry: state.geometry, minimized: state.minimized });
+  }
+
+  function updateDockButton() {
+    dockBtn.textContent = state.dock === 'right' ? '停靠左' : state.dock === 'left' ? '浮动' : '停靠右';
+    dockBtn.title = state.dock === 'right' ? '改为左侧停靠' : state.dock === 'left' ? '改为自由浮动' : '改为右侧停靠';
+  }
+
+  function setDock(dock, persist = true) {
+    state.dock = ['right', 'left', 'free'].includes(dock) ? dock : 'free';
+    state.geometry = defaultGeometry(state.dock);
+    updateDockButton();
+    applyGeometry();
+    if (persist) saveView();
+  }
+
+  function setMinimized(value, persist = true) {
+    state.minimized = Boolean(value);
+    panel.classList.toggle('is-minimized', state.minimized);
+    minimizeBtn.textContent = state.minimized ? '还原' : '最小化';
+    minimizeBtn.title = state.minimized ? '还原面板（保留统计结果）' : '最小化面板（保留统计结果）';
+    if (persist) saveView();
+  }
+
   function openPanel() {
     overlay.hidden = false;
     state.panelOpen = true;
+    applyGeometry();
     bodyEl.scrollTop = 0;
     // 同步聚焦面板，避免延迟定时器在用户快速输入时抢走焦点
     try { panel.focus({ preventScroll: true }); } catch { /* ignore */ }
@@ -1381,9 +1502,67 @@ export function mountAnjiaStats(options = {}) {
     else openPanel();
   });
   closeBtn.addEventListener('click', closePanel);
-  overlay.addEventListener('mousedown', (e) => {
-    if (e.target === overlay) closePanel();
+  dockBtn.addEventListener('click', () => {
+    setDock(state.dock === 'free' ? 'right' : state.dock === 'right' ? 'left' : 'free');
+    showToast(state.dock === 'free' ? '已切换为自由浮动窗口' : `已停靠到${state.dock === 'right' ? '右' : '左'}侧`);
   });
+  minimizeBtn.addEventListener('click', () => setMinimized(!state.minimized));
+  resizeHandle.addEventListener('dblclick', () => setDock(state.dock, true));
+
+  header.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    if (state.minimized) return;
+    state.drag = { x: e.clientX, y: e.clientY, left: state.geometry.left, top: state.geometry.top };
+    try { header.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    e.preventDefault();
+  });
+  header.addEventListener('pointermove', (e) => {
+    if (!state.drag) return;
+    state.geometry.left = state.drag.left + (e.clientX - state.drag.x);
+    state.geometry.top = state.drag.top + (e.clientY - state.drag.y);
+    if (state.dock !== 'free') {
+      state.dock = 'free';
+      updateDockButton();
+    }
+    applyGeometry();
+  });
+  const endDrag = () => {
+    if (!state.drag) return;
+    state.drag = null;
+    saveView();
+  };
+  header.addEventListener('pointerup', endDrag);
+  header.addEventListener('pointercancel', endDrag);
+
+  resizeHandle.addEventListener('pointerdown', (e) => {
+    if (state.minimized) return;
+    state.resize = { x: e.clientX, y: e.clientY, width: state.geometry.width, height: state.geometry.height };
+    try { resizeHandle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    e.preventDefault();
+  });
+  resizeHandle.addEventListener('pointermove', (e) => {
+    if (!state.resize) return;
+    state.geometry.width = state.resize.width + (e.clientX - state.resize.x);
+    state.geometry.height = state.resize.height + (e.clientY - state.resize.y);
+    if (state.dock !== 'free') {
+      state.dock = 'free';
+      updateDockButton();
+    }
+    applyGeometry();
+  });
+  const endResize = () => {
+    if (!state.resize) return;
+    state.resize = null;
+    saveView();
+  };
+  resizeHandle.addEventListener('pointerup', endResize);
+  resizeHandle.addEventListener('pointercancel', endResize);
+
+  window.addEventListener('resize', () => {
+    if (state.dock === 'right' || state.dock === 'left') state.geometry = defaultGeometry(state.dock);
+    applyGeometry();
+  });
+
   form.addEventListener('submit', handleSubmit);
   cancelBtn.addEventListener('click', onCancel);
   useCurrentBtn.addEventListener('click', () => {
@@ -1453,6 +1632,7 @@ export function mountAnjiaStats(options = {}) {
     shadow,
     elements: {
       launcher, overlay, panel, bodyEl, form, threadInput, floorFromInput, floorToInput, timeFromInput, timeToInput,
+      header, dockBtn, minimizeBtn, resizeHandle,
       recentValueInput, recentUnitSelect,
       hostUidInput, resultAuthorsSelect, matchModeSelect, customPatternInput, maxPagesInput, requestDelayInput,
       includeOpCheckbox, dedupeCheckbox, weightingCheckbox, advanced, startBtn, cancelBtn, statusEl, messageEl, progressEl, resultsEl, emptyEl,

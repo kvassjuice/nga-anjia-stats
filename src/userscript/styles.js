@@ -51,24 +51,42 @@ export const STYLES = `
 .aas-launcher-dot { width: 7px; height: 7px; border-radius: 50%; background: #ffe4cf; display: none; }
 .aas-launcher.is-busy .aas-launcher-dot { display: inline-block; animation: aas-pulse 1.2s ease-in-out infinite; }
 
-/* 遮罩与面板 */
+/* 非模态浮动窗口：容器不拦截网页点击，仅窗口本身接收交互 */
 .aas-overlay {
   position: fixed; inset: 0; z-index: 2147483100;
-  display: flex; align-items: center; justify-content: center;
-  padding: 12px; background: rgba(28, 24, 20, 0.38);
+  display: block; padding: 0; background: transparent; pointer-events: none;
 }
 .aas-panel {
-  width: min(940px, calc(100vw - 24px));
-  height: min(860px, calc(100dvh - 24px));
+  position: absolute; left: 16px; top: 16px;
+  width: min(760px, calc(100vw - 32px));
+  height: min(760px, calc(100dvh - 32px));
   display: flex; flex-direction: column; overflow: hidden;
-  background: #fbfaf8; border: 1px solid rgba(0, 0, 0, .08);
-  border-radius: 14px; box-shadow: 0 16px 48px rgba(25, 22, 18, .22);
-  outline: none;
+  background: #fbfaf8; border: 1px solid rgba(0, 0, 0, .12);
+  border-radius: 14px; box-shadow: 0 12px 36px rgba(25, 22, 18, .24);
+  outline: none; pointer-events: auto;
 }
+.aas-panel.is-minimized { height: 48px !important; min-height: 48px; }
+.aas-panel.is-minimized .aas-body, .aas-panel.is-minimized .aas-resize-handle { display: none; }
 .aas-header {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 11px 16px; background: var(--surface); border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  padding: 9px 12px 9px 16px; background: var(--surface); border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  cursor: grab; user-select: none; touch-action: none;
 }
+.aas-header:active { cursor: grabbing; }
+.aas-header-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.aas-header-btn {
+  height: 28px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line-strong);
+  background: #fff; color: var(--ink-2); font-size: 12px; font-weight: 500; white-space: nowrap;
+}
+.aas-header-btn:hover { background: var(--surface-2); color: var(--ink); }
+.aas-resize-handle {
+  position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;
+  cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 48%, var(--line-strong) 48%, var(--line-strong) 58%, transparent 58%, transparent 72%, var(--line-strong) 72%, var(--line-strong) 82%, transparent 82%);
+  border-bottom-right-radius: 13px; opacity: .8;
+}
+.aas-resize-handle:hover { opacity: 1; }
+
 .aas-header-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .aas-header-title h1 { margin: 0; font-size: 16px; line-height: 1.3; font-weight: 700; letter-spacing: .01em; color: var(--ink); }
 .aas-version { font-size: 11.5px; color: var(--faint); white-space: nowrap; }
@@ -355,6 +373,8 @@ export const STYLES = `
   .aas-slot-list { font-size: 13.5px; padding: 10px 11px; max-height: 46vh; }
   .aas-thread-title { font-size: 14.5px; }
   .aas-launcher { right: 12px; bottom: 14px; }
+  .aas-header { padding-left: 12px; padding-right: 8px; }
+  .aas-header-btn { padding: 0 6px; font-size: 11.5px; }
   .aas-copy-list-btn { width: 100%; }
 }
 `;

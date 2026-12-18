@@ -11,6 +11,11 @@ const COLON_TRIGGER_RE = /安价[ \t]*[：:]/gu;
 const SLOT_TRIGGER_RE = /安价[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})[ \t]*[：:]/gu;
 // 带“副本/池”等槽位名的写法（真实帖子常见）：“安价副本：xxx”“安价副本1：xxx”“安价副本2：xxx”。
 const COPY_TRIGGER_RE = /安价[ \t]*副本[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})?[ \t]*[：:]/gu;
+// 特典类写法：“安价特典：xxx”“安价特典:xxx”“安价—开局特典：xxx”“安价 特典 ： xxx”等。
+// 允许“开局/初始/新手”等短修饰语与连接符，允许中英文冒号及冒号前后空格。
+const TRIVIA_TRIGGER_RE = /安价[ \t]*(?:[—–\-~～][ \t]*)?(?:开局|初始|起始|新手)?[ \t]*特典[ \t]*[：:]/gu;
+// 行首（或列表符后）的独立“特典：xxx”“开局特典：xxx”也算安价标签；句中叙述不算。
+const STANDALONE_TRIVIA_RE = /^(?:[-*•·][ \t]*)?(?:开局|初始|起始|新手)?特典[ \t]*[：:]/gu;
 
 const CATEGORY_WORDS = [
   '武器', '装备', '道具', '人物', '角色', '强化', '兑换', '魔法', '器官', '技能',
@@ -138,6 +143,21 @@ function detectLineTriggers(line, allowCategory) {
           startCol: m.index,
           contentCol: m.index + m[0].length,
           kind: 'slot',
+          inline: line.slice(m.index + m[0].length),
+        });
+      }
+    }
+  }
+  for (const [triggerRe, kind] of [[TRIVIA_TRIGGER_RE, 'special'], [STANDALONE_TRIVIA_RE, 'special']]) {
+    triggerRe.lastIndex = 0;
+    while ((m = triggerRe.exec(line))) {
+      const prefix = line.slice(0, m.index).trim();
+      // “那么先安价特典：”这类口语前缀允许；含征集/结算词的前缀仍排除
+      if (prefix.length <= 8 && !CALL_WORD_RE.test(prefix)) {
+        triggers.push({
+          startCol: m.index,
+          contentCol: m.index + m[0].length,
+          kind,
           inline: line.slice(m.index + m[0].length),
         });
       }

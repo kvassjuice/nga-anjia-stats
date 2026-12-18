@@ -5,7 +5,7 @@
 一个为 NGA 安科 / 安价帖设计的只读统计脚本：输入帖子地址或 TID，按楼层、时间或“近 N 天 / 近 N 小时”筛选，自动识别安价提交与加权，汇总参与者、安价项目、次数、权重与结果，并在默认的“列表”标签页生成按时间顺序排列、可直接复制的编号列表（如 `1藤都子`、`2弦卷心`）。提供**油猴脚本界面**与**命令行工具**两种形态。
 
 [![CI](https://github.com/kvassjuice/nga-anjia-stats/actions/workflows/ci.yml/badge.svg)](https://github.com/kvassjuice/nga-anjia-stats/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.1.1-b4472f)](https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.1.1)
+[![Release](https://img.shields.io/badge/release-v1.2.0-b4472f)](https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.0)
 [![License](https://img.shields.io/badge/license-MIT-2c6a55)](LICENSE)
 
 ![NGA 安价统计：按时间顺序的编号列表（可直接复制）](docs/assets/screenshots/desktop-list.png)
@@ -17,7 +17,7 @@
   - 楼层范围（`0` 表示主楼）；
   - 时间范围（北京时间 UTC+8，起止可精确到分钟/秒）；
   - **近 N 天 / 近 N 小时**：以运行时刻为终点向前滚动计算；未限定楼层时从帖子最新一页向前读取，覆盖到范围起点即提前停止，不必扫完整帖（超过最大页数时只保留最新若干页并提示）。
-- **安价识别**：标准模式兼容 `安价：`、`第一个安价：`、`强化安价：`、`安价人物：`、`安价道具：`、`安价装备：`、`安价武器和道具`，以及真实帖子常见的槽位写法 `安价1：`、`安价副本：`、`安价副本1：`；支持严格模式与自定义正则。
+- **安价识别**：标准模式兼容 `安价：`、`第一个安价：`、`强化安价：`、`安价人物：`、`安价道具：`、`安价装备：`、`安价武器和道具`，以及真实帖子常见的槽位写法 `安价1：`、`安价副本：`、`安价副本1：`，并支持 `安价特典：`、`安价—开局特典：`、`特典：` 等特典标签（中英文冒号、空格与连接符变体）；支持严格模式与自定义正则。
 - **加权安价**：
   - 行内标注 `（权重2）`、`权重+1`、`权重×1.5`、`权重：3`、`（加权）` 等计入基础权重，并从项目名中自动剥离；
   - 引用原安价楼回复 `加权`、`加权+1`、`安价1：加权`，或写 `雷霆战锤加权`、`加权：圣光护盾`、`给xxx加权`，会给对应项目增加权重票；同一楼可以“加权票 + 新安价”混写；
@@ -40,8 +40,8 @@
 | 渠道 | 安装链接 | 说明 |
 | --- | --- | --- |
 | GitHub Release | [nga-anjia-stats.user.js](https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js) | 始终指向最新正式版 |
-| jsDelivr（固定版本） | [v1.1.1 / nga-anjia-stats.user.js](https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.1.1/dist/nga-anjia-stats.user.js) | 全球 CDN 加速 |
-| RawGithack（固定版本） | [v1.1.1 / nga-anjia-stats.user.js](https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.1.1/dist/nga-anjia-stats.user.js) | 备用 CDN |
+| jsDelivr（固定版本） | [v1.2.0 / nga-anjia-stats.user.js](https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.0/dist/nga-anjia-stats.user.js) | 全球 CDN 加速 |
+| RawGithack（固定版本） | [v1.2.0 / nga-anjia-stats.user.js](https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.0/dist/nga-anjia-stats.user.js) | 备用 CDN |
 | GitHub Pages 安装页 | [kvassjuice.github.io/nga-anjia-stats](https://kvassjuice.github.io/nga-anjia-stats/) | 图文介绍与一键安装入口 |
 | **Greasy Fork** | [NGA 安价统计](https://greasyfork.org/zh-CN/scripts/611620) | 用户脚本站点，脚本页含中文说明与更新记录；安装与自动更新由 Greasy Fork 托管 |
 | OpenUserJS | 待发布 | 登录接口当前对本机 IP 触发 24 小时认证限流，窗口重置后补发 |
@@ -67,7 +67,7 @@ node dist/nga-anjia-stats.cli.mjs --thread 48067197 --recent-days 7 --format lis
 ## 使用方法
 
 1. 打开任意 NGA 帖子页，页面右下角会出现“安价统计”按钮。
-2. 点击打开面板。当前帖地址会自动预填，也可以粘贴其他 NGA 帖子的地址或纯数字 TID。
+2. 点击打开浮动窗口。当前帖地址会自动预填，也可以粘贴其他 NGA 帖子的地址或纯数字 TID。窗口默认停在右侧，不拦截网页点击；拖动标题栏可移动，拖动右下角可缩放，标题栏按钮可切换右侧/左侧停靠或最小化（保留统计结果），位置与大小会自动记忆。
 3. 按需填写楼层范围、时间范围（北京时间），或在时间范围下方填写“或统计近 `N` `天/小时` 内发布的安价”；需要时展开“高级设置”。
 4. 点击 **开始统计**。完成后默认进入 **列表** 标签页：点击 **复制列表** 即可整段复制编号列表；其他标签页可查看总览、参与者、安价项目、结果、异常与明细，并可导出 Markdown / CSV / JSON。
 
@@ -75,7 +75,7 @@ node dist/nga-anjia-stats.cli.mjs --thread 48067197 --recent-days 7 --format lis
 | --- | --- |
 | ![桌面端列表](docs/assets/screenshots/desktop-list.png) | ![移动端列表](docs/assets/screenshots/mobile-list.png) |
 
-更多界面截图（含加权帖、近期筛选与各标签页）见 [docs/assets/screenshots](docs/assets/screenshots)。
+更多界面截图（含加权帖、近期筛选与各标签页）见 [docs/assets/screenshots](docs/assets/screenshots)。完整统计样例：[48039568 安价统计修正报告](docs/reports/48039568-安价统计修正.md)。
 
 ## 识别口径
 
@@ -87,6 +87,7 @@ node dist/nga-anjia-stats.cli.mjs --thread 48067197 --recent-days 7 --format lis
 | 带常见修饰语 | `第一个安价：xxx`、`自己的安价：xxx`、`强化安价：xxx`、`强化兑换安价: xxx` | 计入 |
 | 编号选项行 | `1、安价：选项A`、`2、安价：选项B` | 各计一条 |
 | 槽位/副本写法 | `安价1：xxx`、`安价 2：xxx`、`安价副本：xxx`、`安价副本1：xxx` | 计入（`安价1：加权` 属加权票） |
+| 特典标签 | `安价特典：xxx`、`安价特典:xxx`、`安价 特典 ： xxx`、`安价—开局特典：xxx`、`特典：xxx`、`开局特典:xxx` | 计入；句中叙述的“特典”不计 |
 | 类别写法 | `安价人物：长崎素世`、`安价装备：`、`安价道具：xxx`、`安价武器和道具` | 计入 |
 | 自定义正则 | 如 `【候选】(.+)`，第一个捕获组为内容 | 仅自定义模式 |
 
@@ -277,7 +278,7 @@ dist/           构建产物（已提交，可直接安装）
 
 ## 版本说明
 
-当前版本 **v1.1.1**（2026-12-19）。在 v1.0.0 基础上新增加权安价解析与统计、按时间顺序且可直接复制的编号列表（默认视图）、近 N 天/近 N 小时筛选（最新页向前提前停止），并进行了界面轻量化改版；v1.1.1 修复启动按钮文字对比度、NGA 内联 `Reply to [pid=...]` 引用加权未被计入、以及楼主发起安价的征集规则/“安价结果可能修改”被误判为结果提示的问题；详见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **v1.2.0**（2026-12-19）。在 v1.0.0 基础上新增加权安价解析与统计、按时间顺序且可直接复制的编号列表（默认视图）、近 N 天/近 N 小时筛选（最新页向前提前停止），并进行了界面轻量化改版；v1.2.0 修复启动按钮文字对比度、NGA 内联 `Reply to [pid=...]` 引用加权未被计入、以及楼主发起安价的征集规则/“安价结果可能修改”被误判为结果提示的问题；详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与许可
 

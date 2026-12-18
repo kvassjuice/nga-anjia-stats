@@ -150,6 +150,46 @@ async function runDesktopSuite(browser, demo, browserLabel) {
   assert.equal(await page.locator('#aas-thread').inputValue(), entryUrl, '当前帖地址应自动预填');
   assert.equal(await page.locator('#aas-use-current').isVisible(), true);
   assert.equal(await page.locator('#aas-panel').getAttribute('role'), 'dialog');
+
+  // 非模态浮动窗口：容器不拦截网页点击，窗口可拖动、可缩放、可停靠、可最小化
+  const windowStyle = await page.evaluate(() => {
+    const root = window.__NGA_ANJIA_STATS__.shadow;
+    const o = getComputedStyle(root.querySelector('#aas-overlay'));
+    const p = getComputedStyle(root.querySelector('#aas-panel'));
+    return { overlayPointer: o.pointerEvents, overlayBg: o.backgroundColor, panelPointer: p.pointerEvents, pageElement: document.elementFromPoint(10, 10)?.tagName || '' };
+  });
+  assert.equal(windowStyle.overlayPointer, 'none');
+  assert.equal(windowStyle.overlayBg, 'rgba(0, 0, 0, 0)');
+  assert.equal(windowStyle.panelPointer, 'auto');
+  assert.ok(windowStyle.pageElement, '窗口外的网页元素仍应可命中');
+  const boxA = await page.locator('#aas-panel').boundingBox();
+  const headerBox = await page.locator('#aas-header').boundingBox();
+  await page.mouse.move(headerBox.x + headerBox.width / 2, headerBox.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(headerBox.x + headerBox.width / 2 - 60, headerBox.y + 14 + 40, { steps: 5 });
+  await page.mouse.up();
+  const boxB = await page.locator('#aas-panel').boundingBox();
+  assert.ok(Math.abs((boxB.x - boxA.x) + 60) <= 3, `拖动水平位移异常：${boxB.x - boxA.x}`);
+  assert.ok(Math.abs((boxB.y - boxA.y) - 40) <= 3, `拖动垂直位移异常：${boxB.y - boxA.y}`);
+  const handleBox = await page.locator('#aas-resize-handle').boundingBox();
+  await page.mouse.move(handleBox.x + 8, handleBox.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + 88, handleBox.y + 68, { steps: 5 });
+  await page.mouse.up();
+  const boxC = await page.locator('#aas-panel').boundingBox();
+  assert.ok(boxC.width - boxB.width >= 70, `缩放宽度异常：${boxC.width - boxB.width}`);
+  assert.ok(boxC.height - boxB.height >= 50, `缩放高度异常：${boxC.height - boxB.height}`);
+  await page.locator('#aas-dock').click();
+  const docked = await page.locator('#aas-panel').boundingBox();
+  assert.ok(Math.abs(1440 - docked.x - docked.width - 16) <= 2, '右侧停靠应保留 16px 边距');
+  assert.equal(await page.locator('#aas-dock').innerText(), '停靠左');
+  await page.locator('#aas-minimize').click();
+  assert.equal(await page.evaluate(() => getComputedStyle(window.__NGA_ANJIA_STATS__.shadow.querySelector('#aas-body')).display), 'none');
+  assert.ok((await page.locator('#aas-panel').boundingBox()).height <= 52);
+  await page.locator('#aas-minimize').click();
+  assert.ok((await page.locator('#aas-panel').boundingBox()).height > 200);
+  record('浮动窗口：无遮罩点击穿透、拖动/缩放/右侧停靠/最小化均正常');
+
   // 本地模拟服务器不是 NGA 域名，按界面正常流程改用帖子 ID（真实 NGA 页面可直接使用预填地址）
   await page.locator('#aas-thread').fill('990001');
   await screenshot(page, 'desktop-form.png');
