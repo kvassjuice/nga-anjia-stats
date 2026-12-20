@@ -2,7 +2,23 @@
 
 本文档记录各版本发布位置、各分发渠道的实测结果、校验和，以及 Greasy Fork / OpenUserJS 两个脚本站点的发布状态。验证时间以各节标注为准（北京时间），所有下载均从公网地址实测并比对 SHA-256。
 
-## 当前版本 v1.2.1（2026-12-19）
+## 当前版本 v1.2.2（2026-12-20）
+
+修复版：「安价」与冒号之间插入主题词/连接符时被漏检（真实帖 48092885「魔药教授安价」系列）。新增主题词标签触发器（standard 模式）与行首名词性主题词前缀；征集/结算词、类别词、纯数字、加权语境均排除；严格/自定义模式不受影响。
+
+| 项目 | 地址 / 值 |
+| --- | --- |
+| Release | <https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.2>（Release ID `489827146`） |
+| 标签 / 发布提交 | `v1.2.2` / `90fbaf7`（`fix: v1.2.2 识别安价与冒号间插入主题词的写法`） |
+| 一键直装 | <https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js> |
+| raw / jsDelivr / RawGithack | `@version 1.2.2`，269,776 字节 |
+| 本地构建 SHA-256 | `3e2f7ba3ff55c0165583e61ea427ef7ba80cbee6d3746c1235ef3185447e03f2` |
+| Greasy Fork | 自动同步已配置（代码源 raw main dist），推送 main 后 GF 轮询同步至 1.2.2 |
+| OpenUserJS | 仍为 1.2.1：Chrome 中 OJJS 登录会话已过期，需重新登录后在编辑页粘贴新版代码（无自动同步） |
+
+验证：真实帖 48092885 全 20 页逐楼对比 102 → 108 条（恰好补回 #101/#180/#245/#292/#381/#384 六条，无额外误增）；单元 85/85；E2E Chrome 全流程；CLI 全帖统计 106 条 / 54 人。
+
+## v1.2.1（2026-12-19）
 
 修复版：NGA 偶发截断 JSON 响应（HTTP 200、结尾断在字段中间）导致「响应解析失败」。解析器现在区分 JSON 截断 / HTML 风控页 / 普通非法 JSON；截断错误按 1s/2s/4s/8s 指数退避重试 4 次 + 15 秒冷却（`parseRetries` / `parseCooldownMs` 可调），CLI 侧复发时重新握手更换访客会话。统计口径与结果与 v1.2.0 一致（48039568：45 条 / 44 人 / 45 项目）。
 
