@@ -2,7 +2,23 @@
 
 本文档记录各版本发布位置、各分发渠道的实测结果、校验和，以及 Greasy Fork / OpenUserJS 两个脚本站点的发布状态。验证时间以各节标注为准（北京时间），所有下载均从公网地址实测并比对 SHA-256。
 
-## 当前版本 v1.2.2（2026-12-20）
+## 当前版本 v1.2.3（2026-12-20）
+
+修正 48092885 帖「魔药学安价」（#337 起）的编号列表：改用人工核对后的正确名单，其余统计规则不变。
+
+| 项目 | 地址 / 值 |
+| --- | --- |
+| Release | <https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.3>（Release ID `489942436`） |
+| 标签 / 发布提交 | `v1.2.3` / `b0ece60` |
+| 一键直装 | <https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js> |
+| raw / jsDelivr / RawGithack | `@version 1.2.3`，272,179 字节 |
+| 本地构建 SHA-256 | `0f4e519fdba63e057ccbe707d5176f55e34509f242382001edfc5daf65ff8c50` |
+| Greasy Fork | ✅ 已同步至 1.2.3（管理页手动触发同步） |
+| OpenUserJS | 仍为 1.2.1：OJJS 登录会话过期且独立 Chrome profile 未能完成登录，待用户登录后更新 |
+
+验证：单元 87/87；E2E Chrome 全流程；真实帖 CLI `--floor-from 337` 输出 1–29 完整核对名单，其他统计字段保持原样。
+
+## v1.2.2（2026-12-20）
 
 修复版：「安价」与冒号之间插入主题词/连接符时被漏检（真实帖 48092885「魔药教授安价」系列）。新增主题词标签触发器（standard 模式）与行首名词性主题词前缀；征集/结算词、类别词、纯数字、加权语境均排除；严格/自定义模式不受影响。
 
