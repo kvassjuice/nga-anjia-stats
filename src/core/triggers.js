@@ -7,6 +7,9 @@ const QUALIFIER_TOKEN = '第[一二三四五六七八九十百零〇两\\d]+(?:�
 const QUALIFIER_TOKEN_RE = new RegExp(`^(?:${QUALIFIER_TOKEN})\\s*`, 'u');
 const LIST_MARKER_START_RE = /^[-*•·]\s+/;
 const COLON_TRIGGER_RE = /安价[ \t]*[：:]/gu;
+// 带主题词/连接符的写法：“安价—预言：xxx”“安价——魔药学教授：xxx”“安价魔法史教授：xxx”“安价校长：xxx”。
+// 主题词限定在 1–12 个中文字/字母/数字（可含连接符与空格），避免把“安价内容最好符合……”“安价结果可能修改”等叙述误当成提交。
+const LABEL_TRIGGER_RE = /安价[ \t]*(?:[—–\-~～][ \t]*)*(?:[\u4e00-\u9fa5A-Za-z0-9][ \t]*){1,12}[：:]/gu;
 // 带序号的槽位写法：“安价1：xxx”“安价 2：xxx”。单独出现的“安价1：加权”属加权票，在 weights.js 中先行剔除。
 const SLOT_TRIGGER_RE = /安价[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})[ \t]*[：:]/gu;
 // 带“副本/池”等槽位名的写法（真实帖子常见）：“安价副本：xxx”“安价副本1：xxx”“安价副本2：xxx”。
@@ -25,7 +28,14 @@ const CATEGORY_ALT = CATEGORY_WORDS.join('|');
 const CATEGORY_LINE_RE = new RegExp(`^([ \\t]*(?:[-*•·]\\s+)?)安价((?:${CATEGORY_ALT})(?:[和与及、/]?(?:${CATEGORY_ALT}))*)([\\s\\S]*)$`, 'u');
 const CALL_WORD_RE = /(?:统计|汇总|整理|抽取|开奖|结果|暂停|截止|说明|规则|开启|开始|收集|候选|奖池|角色池|统计楼|汇总楼|整理楼)/u;
 // 征集规则行（如“安价要求：”“安价截止时间：”）表示楼主在发起安价，不是一条安价提交
-const SOLICITATION_RE = /安价\s*(?:要求|截止时间?|时间|范围|格式|规则|对象)\s*[：:]/u;
+const SOLICITATION_RE = /安价\s*(?:要求|截止时间?|时间|范围|格式|规则|对象|范例|示例|内容|说明|结果|统计|汇总|情况)\s*[：:]/u;
+// 主题词触发器的排除词：这些词出现在“安价…：”中间时是征集/结算/叙述，不是安价提交
+const LABEL_EXCLUDE_RE = /(?:要求|截止|时间|范围|格式|规则|对象|范例|示例|内容|说明|结果|统计|汇总|情况|的话|中奖|结算|抽取|开奖|候选|开始|开启|结束|加权|权重)/u;
+// 句中口语前缀（如“我在想安价：”“前面有文字 安价：”）不是标签性主题词，不得放宽
+const SPOKEN_PREFIX_RE = /(?:我|你|他|她|它|这|那|在|想|说|问|觉得|认为|算了|应该|可以|可能|还是|或者|如果|因为|所以|但是|不过|其实|只是|就是|这个|那个|什么|怎么|算不|要不要|有没|前面|后面|本次|这次|文字)/u;
+// 主题词前缀白名单：名词性身份/学科/主题词（“魔药教授安价：”“魔法史教授安价：”），
+// 明确列出而非任意短词，避免把“开启安价：”“我在想安价：”等口语/征集句误判为提交。
+const TOPIC_PREFIX_RE = /(?:[\u4e00-\u9fa5]{1,6}(?:教授|校长|老师|学院|学|课|史|专业|方向|系|组|形象|人选|职位|角色|人物|生物|道具|武器|能力|天赋|魔法|魔药|咒语|预言|神秘人|设定|背景|剧情|剧情线))|(?:(?:魔药|魔法|草药|变形|黑魔法|炼金|占卜|飞行|草药学|魔咒)(?:学|课)?(?:教授|老师|形象|人选)?)/u;
 
 const PLACEHOLDER_WORDS = /^(?:待补充?|待定|占楼|占位|mark|mk|cy|插眼|施工中?|tbd|todo|无|略|空|删除|删|水|看看|只是看看|路过|测试|test|啊+|嗯+|哦+)$/i;
 const PUNCT_ONLY_RE = /^[\s。．.!！?？~～…\-—_,，、:：;；"'“”‘’()（）\[\]【】{}<>《》|/\\]+$/u;
@@ -61,7 +71,7 @@ export function compileCustomPattern(patternInput) {
   }
 }
 
-function isAllowedQualifierPrefix(prefixRaw) {
+function isAllowedQualifierPrefix(prefixRaw, atLineStart = false) {
   let p = prefixRaw.trim();
   if (!p) return true;
   p = p.replace(LIST_MARKER_START_RE, '').trim();
@@ -76,7 +86,13 @@ function isAllowedQualifierPrefix(prefixRaw) {
   let guard = 0;
   while (p && guard < 6) {
     const m = QUALIFIER_TOKEN_RE.exec(p);
-    if (!m) return false;
+    if (!m) {
+      // 主题词前缀（如“魔药教授安价：”“魔法史教授安价：”）：行首位置、短、纯中英数、名词性，
+      // 不含叙述/征集/口语词，避免把“统计安价：”“我在想安价：”“前面有文字 安价：”误判为提交。
+      if (atLineStart && TOPIC_PREFIX_RE.test(p)
+        && !CALL_WORD_RE.test(p) && !LABEL_EXCLUDE_RE.test(p) && !SPOKEN_PREFIX_RE.test(p)) return true;
+      return false;
+    }
     p = p.slice(m[0].length).trim();
     guard += 1;
   }
@@ -123,10 +139,12 @@ function parseCategoryTrigger(line) {
 
 function detectLineTriggers(line, allowCategory) {
   const triggers = [];
+  // 主题词前缀（如“魔药教授安价：”）只允许在行首位置生效，句中小心别放宽
+  const atLineStart = (index) => !/[\u3002\uff01\uff1f\uff0c\uff1b\u2026]/u.test(line.slice(0, index));
   COLON_TRIGGER_RE.lastIndex = 0;
   let m;
   while ((m = COLON_TRIGGER_RE.exec(line))) {
-    if (isAllowedQualifierPrefix(line.slice(0, m.index))) {
+    if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
       triggers.push({
         startCol: m.index,
         contentCol: m.index + m[0].length,
@@ -135,10 +153,29 @@ function detectLineTriggers(line, allowCategory) {
       });
     }
   }
+  if (allowCategory) {
+    // 主题词标签写法只在 standard 模式生效：严格模式只认冒号/槽位/特典，类别词由 category 规则负责。
+    LABEL_TRIGGER_RE.lastIndex = 0;
+    while ((m = LABEL_TRIGGER_RE.exec(line))) {
+      const label = m[0].slice(2, -1).replace(/[\s—–\-~～]/gu, '');
+      if (!label || LABEL_EXCLUDE_RE.test(label)) continue;
+      // 纯数字/中文数字归 SLOT 规则（“安价2：”）；类别词归 category 规则。避免重复计数。
+      if (/^[\d一二三四五六七八九十]+$/u.test(label)) continue;
+      if (CATEGORY_WORDS.some((word) => label === word)) continue;
+      if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
+        triggers.push({
+          startCol: m.index,
+          contentCol: m.index + m[0].length,
+          kind: 'label',
+          inline: line.slice(m.index + m[0].length),
+        });
+      }
+    }
+  }
   for (const triggerRe of [SLOT_TRIGGER_RE, COPY_TRIGGER_RE]) {
     triggerRe.lastIndex = 0;
     while ((m = triggerRe.exec(line))) {
-      if (isAllowedQualifierPrefix(line.slice(0, m.index))) {
+      if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
         triggers.push({
           startCol: m.index,
           contentCol: m.index + m[0].length,

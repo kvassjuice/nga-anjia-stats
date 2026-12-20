@@ -14,7 +14,7 @@ var __export = (target, all) => {
 var VERSION, PRODUCT_NAME, GENERATOR, NGA_HOSTS, DEFAULT_BASE_URL, BEIJING_OFFSET_SECONDS, DEFAULT_PAGE_SIZE, MAX_PAGES_LIMIT, MAX_CONTENT_CHARS, DEFAULT_CONFIG, RESULT_AUTHOR_MODES, MATCH_MODES;
 var init_constants = __esm({
   "src/core/constants.js"() {
-    VERSION = "1.2.1";
+    VERSION = "1.2.2";
     PRODUCT_NAME = "NGA 安价统计";
     GENERATOR = `${PRODUCT_NAME} v${VERSION}`;
     NGA_HOSTS = [
@@ -970,7 +970,7 @@ function compileCustomPattern(patternInput) {
     throw new AnjiaError("INVALID_CONFIG", `自定义正则无法编译：${error.message}`, { field: "customPattern" });
   }
 }
-function isAllowedQualifierPrefix(prefixRaw) {
+function isAllowedQualifierPrefix(prefixRaw, atLineStart = false) {
   let p = prefixRaw.trim();
   if (!p) return true;
   p = p.replace(LIST_MARKER_START_RE, "").trim();
@@ -985,7 +985,10 @@ function isAllowedQualifierPrefix(prefixRaw) {
   let guard = 0;
   while (p && guard < 6) {
     const m = QUALIFIER_TOKEN_RE.exec(p);
-    if (!m) return false;
+    if (!m) {
+      if (atLineStart && TOPIC_PREFIX_RE.test(p) && !CALL_WORD_RE.test(p) && !LABEL_EXCLUDE_RE.test(p) && !SPOKEN_PREFIX_RE.test(p)) return true;
+      return false;
+    }
     p = p.slice(m[0].length).trim();
     guard += 1;
   }
@@ -1022,10 +1025,11 @@ function parseCategoryTrigger(line) {
 }
 function detectLineTriggers(line, allowCategory) {
   const triggers = [];
+  const atLineStart = (index) => !/[\u3002\uff01\uff1f\uff0c\uff1b\u2026]/u.test(line.slice(0, index));
   COLON_TRIGGER_RE.lastIndex = 0;
   let m;
   while (m = COLON_TRIGGER_RE.exec(line)) {
-    if (isAllowedQualifierPrefix(line.slice(0, m.index))) {
+    if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
       triggers.push({
         startCol: m.index,
         contentCol: m.index + m[0].length,
@@ -1034,10 +1038,27 @@ function detectLineTriggers(line, allowCategory) {
       });
     }
   }
+  if (allowCategory) {
+    LABEL_TRIGGER_RE.lastIndex = 0;
+    while (m = LABEL_TRIGGER_RE.exec(line)) {
+      const label = m[0].slice(2, -1).replace(/[\s—–\-~～]/gu, "");
+      if (!label || LABEL_EXCLUDE_RE.test(label)) continue;
+      if (/^[\d一二三四五六七八九十]+$/u.test(label)) continue;
+      if (CATEGORY_WORDS.some((word) => label === word)) continue;
+      if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
+        triggers.push({
+          startCol: m.index,
+          contentCol: m.index + m[0].length,
+          kind: "label",
+          inline: line.slice(m.index + m[0].length)
+        });
+      }
+    }
+  }
   for (const triggerRe of [SLOT_TRIGGER_RE, COPY_TRIGGER_RE]) {
     triggerRe.lastIndex = 0;
     while (m = triggerRe.exec(line)) {
-      if (isAllowedQualifierPrefix(line.slice(0, m.index))) {
+      if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
         triggers.push({
           startCol: m.index,
           contentCol: m.index + m[0].length,
@@ -1162,7 +1183,7 @@ function extractAnjiaFromText(text, options = {}) {
   }
   return { items, invalid, matchedCount: items.length + invalid.length };
 }
-var QUALIFIER_TOKEN, QUALIFIER_TOKEN_RE, LIST_MARKER_START_RE, COLON_TRIGGER_RE, SLOT_TRIGGER_RE, COPY_TRIGGER_RE, TRIVIA_TRIGGER_RE, STANDALONE_TRIVIA_RE, CATEGORY_WORDS, CATEGORY_ALT, CATEGORY_LINE_RE, CALL_WORD_RE, SOLICITATION_RE, PLACEHOLDER_WORDS, PUNCT_ONLY_RE;
+var QUALIFIER_TOKEN, QUALIFIER_TOKEN_RE, LIST_MARKER_START_RE, COLON_TRIGGER_RE, LABEL_TRIGGER_RE, SLOT_TRIGGER_RE, COPY_TRIGGER_RE, TRIVIA_TRIGGER_RE, STANDALONE_TRIVIA_RE, CATEGORY_WORDS, CATEGORY_ALT, CATEGORY_LINE_RE, CALL_WORD_RE, SOLICITATION_RE, LABEL_EXCLUDE_RE, SPOKEN_PREFIX_RE, TOPIC_PREFIX_RE, PLACEHOLDER_WORDS, PUNCT_ONLY_RE;
 var init_triggers = __esm({
   "src/core/triggers.js"() {
     init_errors();
@@ -1173,6 +1194,7 @@ var init_triggers = __esm({
     QUALIFIER_TOKEN_RE = new RegExp(`^(?:${QUALIFIER_TOKEN})\\s*`, "u");
     LIST_MARKER_START_RE = /^[-*•·]\s+/;
     COLON_TRIGGER_RE = /安价[ \t]*[：:]/gu;
+    LABEL_TRIGGER_RE = /安价[ \t]*(?:[—–\-~～][ \t]*)*(?:[\u4e00-\u9fa5A-Za-z0-9][ \t]*){1,12}[：:]/gu;
     SLOT_TRIGGER_RE = /安价[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})[ \t]*[：:]/gu;
     COPY_TRIGGER_RE = /安价[ \t]*副本[ \t]*(?:\d{1,2}|[一二三四五六七八九十]{1,3})?[ \t]*[：:]/gu;
     TRIVIA_TRIGGER_RE = /安价[ \t]*(?:[—–\-~～][ \t]*)?(?:开局|初始|起始|新手)?[ \t]*特典[ \t]*[：:]/gu;
@@ -1202,7 +1224,10 @@ var init_triggers = __esm({
     CATEGORY_ALT = CATEGORY_WORDS.join("|");
     CATEGORY_LINE_RE = new RegExp(`^([ \\t]*(?:[-*•·]\\s+)?)安价((?:${CATEGORY_ALT})(?:[和与及、/]?(?:${CATEGORY_ALT}))*)([\\s\\S]*)$`, "u");
     CALL_WORD_RE = /(?:统计|汇总|整理|抽取|开奖|结果|暂停|截止|说明|规则|开启|开始|收集|候选|奖池|角色池|统计楼|汇总楼|整理楼)/u;
-    SOLICITATION_RE = /安价\s*(?:要求|截止时间?|时间|范围|格式|规则|对象)\s*[：:]/u;
+    SOLICITATION_RE = /安价\s*(?:要求|截止时间?|时间|范围|格式|规则|对象|范例|示例|内容|说明|结果|统计|汇总|情况)\s*[：:]/u;
+    LABEL_EXCLUDE_RE = /(?:要求|截止|时间|范围|格式|规则|对象|范例|示例|内容|说明|结果|统计|汇总|情况|的话|中奖|结算|抽取|开奖|候选|开始|开启|结束|加权|权重)/u;
+    SPOKEN_PREFIX_RE = /(?:我|你|他|她|它|这|那|在|想|说|问|觉得|认为|算了|应该|可以|可能|还是|或者|如果|因为|所以|但是|不过|其实|只是|就是|这个|那个|什么|怎么|算不|要不要|有没|前面|后面|本次|这次|文字)/u;
+    TOPIC_PREFIX_RE = /(?:[\u4e00-\u9fa5]{1,6}(?:教授|校长|老师|学院|学|课|史|专业|方向|系|组|形象|人选|职位|角色|人物|生物|道具|武器|能力|天赋|魔法|魔药|咒语|预言|神秘人|设定|背景|剧情|剧情线))|(?:(?:魔药|魔法|草药|变形|黑魔法|炼金|占卜|飞行|草药学|魔咒)(?:学|课)?(?:教授|老师|形象|人选)?)/u;
     PLACEHOLDER_WORDS = /^(?:待补充?|待定|占楼|占位|mark|mk|cy|插眼|施工中?|tbd|todo|无|略|空|删除|删|水|看看|只是看看|路过|测试|test|啊+|嗯+|哦+)$/i;
     PUNCT_ONLY_RE = /^[\s。．.!！?？~～…\-—_,，、:：;；"'“”‘’()（）\[\]【】{}<>《》|/\\]+$/u;
   }
