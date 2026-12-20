@@ -7,7 +7,33 @@
  */
 export const MAX_SLOT_ENTRIES = 5000;
 
-export function buildSlotList({ items = [], submissions = [] } = {}) {
+export function buildSlotList({ items = [], submissions = [], override = null } = {}) {
+  // 人工核对名单覆盖：只替换编号列表来源，保留重复项与给定顺序，其余统计不受影响
+  if (override && Array.isArray(override.labels) && override.labels.length) {
+    const entries = override.labels.map((label, idx) => ({
+      index: idx + 1,
+      label: String(label),
+      source: 'override',
+      floor: null,
+      pid: null,
+      page: null,
+      postTs: null,
+      timeText: '',
+      participantName: '',
+      selfWeight: false,
+      weight: 1,
+      slotNo: 1,
+    }));
+    return {
+      total: entries.length,
+      totalBeforeTruncation: entries.length,
+      truncated: false,
+      roundedFractionalWeights: false,
+      overrideLabel: override.label || null,
+      entries,
+    };
+  }
+
   const events = [];
   let seq = 0;
   const pushSlots = (base, rawWeight) => {

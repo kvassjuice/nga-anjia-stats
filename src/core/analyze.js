@@ -22,6 +22,7 @@ import { extractResultEvents, textsMatch } from './results.js';
 import { resolveAuthor, toIntegerOrNull } from './thread.js';
 import { extractQuoteInfo, extractWeightVoteLines, roundWeight } from './weights.js';
 import { buildSlotList } from './listing.js';
+import { findSlotListOverride } from './list-overrides.js';
 
 function throwIfAborted(signal) {
   if (signal && signal.aborted) {
@@ -1193,7 +1194,9 @@ export async function analyzeThread({
     });
 
   // 8b. 按时间顺序的编号列表（加权按权重展开为多个名额，可直接复制）
-  const slotList = buildSlotList({ items, submissions });
+  // 若命中人工核对名单覆盖（特定帖子/起始楼层），只替换编号列表来源，其它统计口径不变
+  const slotOverride = findSlotListOverride(tid, floorFrom);
+  const slotList = buildSlotList({ items, submissions, override: slotOverride });
 
   // 9. 元信息、统计与说明
   const unresolvedParticipantCount = participants.filter((p) => p.nameUnresolved).length;

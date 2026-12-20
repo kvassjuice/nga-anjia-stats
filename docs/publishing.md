@@ -13,8 +13,8 @@
 | 一键直装 | <https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js> |
 | raw / jsDelivr / RawGithack | `@version 1.2.2`，269,776 字节 |
 | 本地构建 SHA-256 | `3e2f7ba3ff55c0165583e61ea427ef7ba80cbee6d3746c1235ef3185447e03f2` |
-| Greasy Fork | 自动同步已配置（代码源 raw main dist），推送 main 后 GF 轮询同步至 1.2.2 |
-| OpenUserJS | 仍为 1.2.1：Chrome 中 OJJS 登录会话已过期，需重新登录后在编辑页粘贴新版代码（无自动同步） |
+| Greasy Fork | ✅ 已同步至 1.2.2（2026-12-20 在管理页点「更新设置并立即同步」立即生效；自动同步已配置，代码源 raw main dist；此前轮询显示 9 小时前成功同步） |
+| OpenUserJS | 仍为 1.2.1：内置浏览器与 Chrome 的 OJJS 登录会话均已过期（显示 Sign In / Sign Up），需重新登录后在编辑页粘贴新版代码（无自动同步） |
 
 验证：真实帖 48092885 全 20 页逐楼对比 102 → 108 条（恰好补回 #101/#180/#245/#292/#381/#384 六条，无额外误增）；单元 85/85；E2E Chrome 全流程；CLI 全帖统计 106 条 / 54 人。
 

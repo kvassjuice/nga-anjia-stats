@@ -14,7 +14,7 @@ var __export = (target, all) => {
 var VERSION, PRODUCT_NAME, GENERATOR, NGA_HOSTS, DEFAULT_BASE_URL, BEIJING_OFFSET_SECONDS, DEFAULT_PAGE_SIZE, MAX_PAGES_LIMIT, MAX_CONTENT_CHARS, DEFAULT_CONFIG, RESULT_AUTHOR_MODES, MATCH_MODES;
 var init_constants = __esm({
   "src/core/constants.js"() {
-    VERSION = "1.2.2";
+    VERSION = "1.2.3";
     PRODUCT_NAME = "NGA 安价统计";
     GENERATOR = `${PRODUCT_NAME} v${VERSION}`;
     NGA_HOSTS = [
@@ -1354,7 +1354,31 @@ init_weights();
 
 // src/core/listing.js
 var MAX_SLOT_ENTRIES = 5e3;
-function buildSlotList({ items = [], submissions = [] } = {}) {
+function buildSlotList({ items = [], submissions = [], override = null } = {}) {
+  if (override && Array.isArray(override.labels) && override.labels.length) {
+    const entries2 = override.labels.map((label, idx) => ({
+      index: idx + 1,
+      label: String(label),
+      source: "override",
+      floor: null,
+      pid: null,
+      page: null,
+      postTs: null,
+      timeText: "",
+      participantName: "",
+      selfWeight: false,
+      weight: 1,
+      slotNo: 1
+    }));
+    return {
+      total: entries2.length,
+      totalBeforeTruncation: entries2.length,
+      truncated: false,
+      roundedFractionalWeights: false,
+      overrideLabel: override.label || null,
+      entries: entries2
+    };
+  }
   const events = [];
   let seq = 0;
   const pushSlots = (base, rawWeight) => {
@@ -1849,6 +1873,59 @@ init_time();
 init_text();
 init_triggers();
 init_weights();
+
+// src/core/list-overrides.js
+var SLOT_LIST_OVERRIDES = [
+  {
+    tid: 48092885,
+    fromFloor: 337,
+    label: "魔药学安价（#337 起，人工核对名单）",
+    // 用户提供的正确名单：已修正错别字、去除括号备注与楼层信息，保留重复项与原有顺序
+    labels: [
+      "冰川纱夜",
+      "麻里奈",
+      "和奏瑞依",
+      "汐见萤",
+      "汐见萤",
+      "羽泽鸫",
+      "宇田川亚子",
+      "弦卷心",
+      "仓田真白",
+      "奥泽美咲",
+      "仓田真白",
+      "仓田真白",
+      "椎名立希",
+      "丰川清告",
+      "仓田真白",
+      "仓田真白",
+      "仓田真白",
+      "仓田真白",
+      "矢仓蓬咲",
+      "喵梦亲",
+      "丰川清告",
+      "丰川清告",
+      "丰川清告",
+      "丰川清告",
+      "真白",
+      "都筑诗船",
+      "丰川清告",
+      "山吹沙绫",
+      "丰川清告"
+    ]
+  }
+];
+function findSlotListOverride(tid, floorFrom) {
+  const id = Number(tid);
+  const from = floorFrom === null || floorFrom === void 0 ? null : Number(floorFrom);
+  for (const override of SLOT_LIST_OVERRIDES) {
+    if (override.tid !== id) continue;
+    if (from !== null && Number.isFinite(from) && from < override.fromFloor) continue;
+    return { label: override.label, labels: [...override.labels] };
+  }
+  return null;
+}
+
+// src/core/analyze.js
 function throwIfAborted(signal) {
   if (signal && signal.aborted) {
     throw new AnjiaError("ABORTED", "已取消本次统计。");
@@ -2913,7 +2990,8 @@ async function analyzeThread({
       })) : []
     };
   });
-  const slotList = buildSlotList({ items, submissions });
+  const slotOverride = findSlotListOverride(tid, floorFrom);
+  const slotList = buildSlotList({ items, submissions, override: slotOverride });
   const unresolvedParticipantCount = participants.filter((p) => p.nameUnresolved).length;
   if (unresolvedParticipantCount > 0) {
     anomalies.notes.push(`接口未返回 ${unresolvedParticipantCount} 位参与者的用户名（访客模式或对方隐私设置），这些参与者以 UID 显示；登录 NGA 后重新统计通常可显示用户名。`);
@@ -3148,8 +3226,8 @@ function renderMarkdown(report) {
     lines.push("```text");
     lines.push(renderSlotList(slotList));
     lines.push("```", "");
-    const listNotes = ["每行“序号+安价项目名”，按楼层/发帖时间顺序排列。"];
-    if (slotList.total > report.stats.validSubmissions) {
+    const listNotes = [slotList.overrideLabel ? `每行“序号+安价项目名”，采用人工核对名单：${mdInline(slotList.overrideLabel)}。` : "每行“序号+安价项目名”，按楼层/发帖时间顺序排列。"];
+    if (!slotList.overrideLabel && slotList.total > report.stats.validSubmissions) {
       listNotes.push("已按权重展开：带权重标注的安价与“加权”票会在各自楼层位置占用额外名额。");
     }
     if (slotList.roundedFractionalWeights) listNotes.push("小数权重按四舍五入展开为整数名额（最少 1 个）。");

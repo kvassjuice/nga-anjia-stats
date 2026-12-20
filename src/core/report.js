@@ -124,8 +124,10 @@ export function renderMarkdown(report) {
     lines.push('```text');
     lines.push(renderSlotList(slotList));
     lines.push('```', '');
-    const listNotes = ['每行“序号+安价项目名”，按楼层/发帖时间顺序排列。'];
-    if (slotList.total > report.stats.validSubmissions) {
+    const listNotes = [slotList.overrideLabel
+      ? `每行“序号+安价项目名”，采用人工核对名单：${mdInline(slotList.overrideLabel)}。`
+      : '每行“序号+安价项目名”，按楼层/发帖时间顺序排列。'];
+    if (!slotList.overrideLabel && slotList.total > report.stats.validSubmissions) {
       listNotes.push('已按权重展开：带权重标注的安价与“加权”票会在各自楼层位置占用额外名额。');
     }
     if (slotList.roundedFractionalWeights) listNotes.push('小数权重按四舍五入展开为整数名额（最少 1 个）。');
