@@ -13,6 +13,7 @@ import {
   normalizePlainText,
   truncateText,
 } from './text.js';
+import { matchSlice, normalizeDetection } from './variants.js';
 
 export const MAX_WEIGHT_PER_MARKER = 100;
 export const MAX_SUBMISSION_WEIGHT = 1000;
@@ -48,9 +49,9 @@ export function parseWeightNumber(raw) {
   return roundWeight(value);
 }
 
-/** 括号内权重标注（NFKC 后使用半角括号匹配）。返回 { type: 'set'|'add', value } 或 null。 */
+/** 括号内权重标注（先做繁简/全半角归一化再匹配）。返回 { type: 'set'|'add', value } 或 null。 */
 function matchBracketMarker(innerRaw) {
-  const inner = innerRaw.normalize('NFKC').trim().replace(/\s+/g, ' ');
+  const inner = normalizeDetection(innerRaw).normalize('NFKC').trim().replace(/\s+/g, ' ');
   if (!inner) return null;
   const num = '([0-9]+(?:\\.[0-9]+)?|[零〇一二两三四五六七八九十]{1,3})';
   let m;
@@ -109,46 +110,51 @@ function stripBracketMarkers(line, sets, adds, markers) {
 }
 
 function applyUnbracketedMarker(rawLine, sets, adds, markers) {
-  const trimmed = rawLine.trim();
-  if (!trimmed) return rawLine;
+  const original = String(rawLine ?? '');
+  // 识别在等长的归一化文本上进行；匹配下标同样适用于原文，展示与保留内容仍取原文
+  const normFull = normalizeDetection(original);
+  const lead = normFull.length - normFull.trimStart().length;
+  const trimmedNorm = normFull.trim();
+  if (!trimmedNorm) return rawLine;
+  const origTrimmed = original.slice(lead, lead + trimmedNorm.length);
   const trailing = '(?:[。.!！~～]+)?\\s*$';
   let m;
 
   // 整行只有权重标注
   const wholePatterns = [
-    { re: new RegExp(`^(?:权重|weight)\\s*(?:[：:=×xX*]\\s*|为\\s*|是\\s*)?(${NUM_PATTERN})\\s*倍?${trailing}`, 'iu'), type: 'set' },
-    { re: new RegExp(`^(?:权重|weight)\\s*[+＋]\\s*(${NUM_PATTERN})\\s*(?:倍|点|份|票)?${trailing}`, 'iu'), type: 'add' },
-    { re: new RegExp(`^(${NUM_PATTERN})\\s*倍(?:的)?(?:权重|加权)${trailing}`, 'iu'), type: 'set' },
-    { re: new RegExp(`^(?:加权)\\s*(?:[：:=]\\s*)?(?:[+＋]\\s*)?(${NUM_PATTERN})?\\s*(?:倍|点|份|票)?${trailing}`, 'iu'), type: 'add' },
-    { re: new RegExp(`^[+＋]?\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权)${trailing}`, 'iu'), type: 'add' },
-    { re: new RegExp(`^(?:加|增加|追加)\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权)${trailing}`, 'iu'), type: 'add' },
+    { re: new RegExp(`^(?:权重|weight)\\s*(?:[：:=×xX*]\\s*|为\\s*|是\\s*)?(${NUM_PATTERN})\\s*倍?${trailing}`, 'diu'), type: 'set' },
+    { re: new RegExp(`^(?:权重|weight)\\s*[+＋]\\s*(${NUM_PATTERN})\\s*(?:倍|点|份|票)?${trailing}`, 'diu'), type: 'add' },
+    { re: new RegExp(`^(${NUM_PATTERN})\\s*倍(?:的)?(?:权重|加权)${trailing}`, 'diu'), type: 'set' },
+    { re: new RegExp(`^(?:加权)\\s*(?:[：:=]\\s*)?(?:[+＋]\\s*)?(${NUM_PATTERN})?\\s*(?:倍|点|份|票)?${trailing}`, 'diu'), type: 'add' },
+    { re: new RegExp(`^[+＋]?\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权)${trailing}`, 'diu'), type: 'add' },
+    { re: new RegExp(`^(?:加|增加|追加)\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权)${trailing}`, 'diu'), type: 'add' },
   ];
   for (const { re, type } of wholePatterns) {
-    m = re.exec(trimmed);
+    m = re.exec(trimmedNorm);
     if (!m) continue;
     // “加权”整行没有数字时默认 +1
-    const isWeightedWord = /^加权/.test(trimmed);
+    const isWeightedWord = /^加权/.test(trimmedNorm);
     const rawNum = m[1];
     if (rawNum === undefined && !isWeightedWord) continue;
     const value = parseWeightNumber(rawNum === undefined ? '1' : rawNum);
     if (value === null) continue;
     if (type === 'set') sets.push(value);
     else adds.push(value);
-    markers.push({ type, value, raw: trimmed });
+    markers.push({ type, value, raw: origTrimmed });
     return '';
   }
 
   // 行尾标注（前面必须有空白或常见分隔符，避免把“属性权重2”之类正文误当标注）
   const endPatterns = [
-    { re: new RegExp(`(?:[\\s,，;；、]+)((?:权重|weight)\\s*(?:[：:=×xX*]\\s*|为\\s*|是\\s*)?(${NUM_PATTERN})\\s*倍?)\\s*${trailing}`, 'iu'), type: 'set' },
-    { re: new RegExp(`(?:[\\s,，;；、]+)((?:权重|weight)\\s*[+＋]\\s*(${NUM_PATTERN})\\s*(?:倍|点|份|票)?)\\s*${trailing}`, 'iu'), type: 'add' },
-    { re: new RegExp(`(?:[\\s,，;；、]+)((${NUM_PATTERN})\\s*倍(?:的)?(?:权重|加权))\\s*${trailing}`, 'iu'), type: 'set' },
-    { re: new RegExp(`(?:[\\s,，;；、]+)(加权(?:\\s*[+＋]\\s*(${NUM_PATTERN}))?)\\s*${trailing}`, 'u'), type: 'add' },
-    { re: new RegExp(`(?:[\\s,，;；、]+)((?:加|增加|追加)\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权))\\s*${trailing}`, 'u'), type: 'add' },
-    { re: new RegExp(`(?:[\\s,，;；、]+)((?:[+＋]\\s*)?(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权))\\s*${trailing}`, 'u'), type: 'add' },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((?:权重|weight)\\s*(?:[：:=×xX*]\\s*|为\\s*|是\\s*)?(${NUM_PATTERN})\\s*倍?)\\s*${trailing}`, 'diu'), type: 'set' },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((?:权重|weight)\\s*[+＋]\\s*(${NUM_PATTERN})\\s*(?:倍|点|份|票)?)\\s*${trailing}`, 'diu'), type: 'add' },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((${NUM_PATTERN})\\s*倍(?:的)?(?:权重|加权))\\s*${trailing}`, 'diu'), type: 'set' },
+    { re: new RegExp(`(?:[\\s,，;；、]+)(加权(?:\\s*[+＋]\\s*(${NUM_PATTERN}))?)\\s*${trailing}`, 'du'), type: 'add' },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((?:加|增加|追加)\\s*(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权))\\s*${trailing}`, 'du'), type: 'add' },
+    { re: new RegExp(`(?:[\\s,，;；、]+)((?:[+＋]\\s*)?(${NUM_PATTERN})\\s*(?:点|份|票)?\\s*(?:权重|加权))\\s*${trailing}`, 'du'), type: 'add' },
   ];
   for (const { re, type } of endPatterns) {
-    m = re.exec(trimmed);
+    m = re.exec(trimmedNorm);
     if (!m) continue;
     const rawNum = m[2];
     let value = null;
@@ -162,8 +168,8 @@ function applyUnbracketedMarker(rawLine, sets, adds, markers) {
     if (value === null) continue;
     if (type === 'set') sets.push(value);
     else adds.push(value);
-    markers.push({ type, value, raw: m[1].trim() });
-    return trimmed.slice(0, m.index).replace(/[\s,，;；、]+$/u, '').trimEnd();
+    markers.push({ type, value, raw: matchSlice(origTrimmed, m, 1).trim() });
+    return origTrimmed.slice(0, m.index).replace(/[\s,，;；、]+$/u, '').trimEnd();
   }
   return rawLine;
 }
@@ -180,7 +186,7 @@ export function parseWeightAnnotations(rawContent) {
   if (!original) {
     return { content: '', weight: 1, baseSet: 1, addSum: 0, changed: false, markers: [] };
   }
-  if (!/权重|加权|weight/i.test(original)) {
+  if (!/权重|加权|weight/i.test(normalizeDetection(original))) {
     return { content: original, weight: 1, baseSet: 1, addSum: 0, changed: false, markers: [] };
   }
   const sets = [];
@@ -226,21 +232,29 @@ function stripWrappingMarks(text) {
 
 function cleanVoteTargetText(raw) {
   if (raw === null || raw === undefined) return null;
-  let s = String(raw).normalize('NFKC').trim();
-  s = s.replace(/^[：:]\s*/u, '').replace(/[。.!！~～]+$/u, '').trim();
+  let s = String(raw).trim();
+  // 匹配用归一化文本（繁体/全角同样生效），截取仍作用于原文字符串（归一化等长）
+  const norm = () => normalizeDetection(s);
+  let m = /^:\s*/u.exec(norm());
+  if (m) s = s.slice(m[0].length);
+  m = /[。.!！~～]+$/u.exec(norm());
+  if (m) s = s.slice(0, m.index);
   s = stripWrappingMarks(s);
   // 反复去掉“我也 / 给 / 为 / 顺便”等引导词，支持“我也给xxx”“顺便为xxx”等写法
   for (let i = 0; i < 4; i += 1) {
-    const next = s.replace(/^(?:我也|我要|我想|我选择|我选|我投|我|再|也|顺便|这边|这里|支持|附议|投给|给|为|帮|替)\s*/u, '').trim();
-    if (next === s) break;
-    s = next;
+    const next = /^(?:我也|我要|我想|我选择|我选|我投|我|再|也|顺便|这边|这里|支持|附议|投给|给|为|帮|替)\s*/u.exec(norm());
+    if (!next || !next[0]) break;
+    s = s.slice(next[0].length);
+    const trimmed = s.trimStart();
+    s = trimmed;
   }
   s = stripWrappingMarks(s);
   if (!s) return null;
-  if (Array.from(s).length > 30) return null;
-  if (/[，,。；;！!？?：:\n]/u.test(s)) return null;
-  if (/^(?:这个|那个|这|那|它|他|她|大家|所有人|每人|有人|没人|可以|不能|不可以|不要|别|禁止|无法|不行|没用|没有|不打算|不想|不需要|不用|不值得|不准备|规则|权重|还能|也能|怎么|如何|什么|为什么|为啥|是否|能否|吗|呢|吧)/u.test(s)) return null;
-  if (/(?:规则|机制|算法|概率|方法|方式|说明|计算|是什么|怎么算|怎么用|有用|没用|行不行|可以不|能不能|还能|也能|不要|不能|无法|禁止)$/u.test(s)) return null;
+  const n = norm();
+  if (Array.from(n).length > 30) return null;
+  if (/[，,。；;！!？?:\n]/u.test(n)) return null;
+  if (/^(?:这个|那个|这|那|它|他|她|大家|所有人|每人|有人|没人|可以|不能|不可以|不要|别|禁止|无法|不行|没用|没有|不打算|不想|不需要|不用|不值得|不准备|规则|权重|还能|也能|怎么|如何|什么|为什么|为啥|是否|能否|吗|呢|吧)/u.test(n)) return null;
+  if (/(?:规则|机制|算法|概率|方法|方式|说明|计算|是什么|怎么算|怎么用|有用|没用|行不行|可以不|能不能|还能|也能|不要|不能|无法|禁止)$/u.test(n)) return null;
   return s;
 }
 
@@ -253,17 +267,20 @@ const WEIGHT_WORD_RE = /加权/u;
  */
 export function extractWeightVoteLines(cleanedText) {
   const source = String(cleanedText ?? '');
-  if (!source || !WEIGHT_WORD_RE.test(source)) {
+  if (!source || !WEIGHT_WORD_RE.test(normalizeDetection(source))) {
     return { votes: [], remainingText: source };
   }
   const lines = source.split('\n');
   const votes = [];
   const out = [];
   for (const line of lines) {
-    const normalized = line.normalize('NFKC').trim();
+    const normFull = normalizeDetection(line);
+    const lead = normFull.length - normFull.trimStart().length;
+    const trimmedNorm = normFull.trim();
     let vote = null;
-    if (normalized && WEIGHT_WORD_RE.test(normalized)) {
-      const m = parseVoteLine(normalized);
+    if (trimmedNorm && WEIGHT_WORD_RE.test(trimmedNorm)) {
+      const trimmedOrig = line.slice(lead, lead + trimmedNorm.length);
+      const m = parseVoteLine(trimmedNorm, trimmedOrig);
       if (m) vote = m;
     }
     if (vote) {
@@ -276,51 +293,57 @@ export function extractWeightVoteLines(cleanedText) {
   return { votes, remainingText: normalizePlainText(out.join('\n'), { keepParagraphs: true }) };
 }
 
-function parseVoteLine(normalizedLine) {
+function parseVoteLine(normalizedLine, originalLine = normalizedLine) {
   const trailing = '(?:[。.!！~～]+)?';
+  const orig = String(originalLine);
+  const charLength = (text) => Array.from(normalizeDetection(text)).length;
   let m;
 
   // 1) 无明确文字对象：加权 / 加权+1 / 安价1：加权 / 安价2加权 / 安价：加权+1
-  m = new RegExp(`^(?:安价\\s*(?:\\d{1,2}|[一二三四五六七八九十]{1,3})?\\s*:?\\s*)?加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, 'u').exec(normalizedLine);
+  m = new RegExp(`^(?:安价\\s*(?:\\d{1,2}|[一二三四五六七八九十]{1,3})?\\s*:?\\s*)?加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, 'du').exec(normalizedLine);
   if (m) {
     const weight = m[1] ? parseVoteWeight(m[2]) : 1;
-    return { targetText: null, weight, raw: normalizedLine, kind: 'bare' };
+    return { targetText: null, weight, raw: orig, kind: 'bare' };
   }
 
   // 2) 给/为/帮/替/投给 X 加权[+N]
-  m = new RegExp(`^(?:给|为|帮|替|投给)\\s*(.+?)\\s*加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, 'u').exec(normalizedLine);
+  m = new RegExp(`^(?:给|为|帮|替|投给)\\s*(.+?)\\s*加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, 'du').exec(normalizedLine);
   if (m) {
-    const targetText = cleanVoteTargetText(m[1]);
-    if (targetText) return { targetText, weight: m[2] ? parseVoteWeight(m[3]) : 1, raw: normalizedLine, kind: 'prefix' };
+    const targetText = cleanVoteTargetText(matchSlice(orig, m, 1));
+    if (targetText) return { targetText, weight: m[2] ? parseVoteWeight(m[3]) : 1, raw: orig, kind: 'prefix' };
   }
 
   // 3) 加权：X / 加权 X[+N]
   // 先把行尾的 +N / ×N 单独拆出，避免被非贪婪的“目标文本”吞掉
-  const trailingWeight = /^(.*?\S)\s*([+*x×])\s*(\d{1,2})\s*(?:[。.!！~～]+)?$/u.exec(normalizedLine);
-  const lineBody = trailingWeight ? trailingWeight[1] : normalizedLine.replace(/[。.!！~～]+$/u, '').trim();
+  const trailingWeight = /^(.*?\S)\s*([+*x×])\s*(\d{1,2})\s*(?:[。.!！~～]+)?$/du.exec(normalizedLine);
+  const bodyEnd = trailingWeight
+    ? trailingWeight.indices[1][1]
+    : normalizedLine.replace(/[。.!！~～]+$/u, '').length;
+  const lineBodyNorm = normalizedLine.slice(0, bodyEnd);
+  const lineBodyOrig = orig.slice(0, bodyEnd);
   const tailWeight = trailingWeight ? parseVoteWeight(trailingWeight[3]) : 1;
-  m = /^加权\s*:\s*(.+?)\s*$/u.exec(lineBody);
+  m = /^加权\s*:\s*(.+?)\s*$/du.exec(lineBodyNorm);
   if (m) {
-    const targetText = cleanVoteTargetText(m[1]);
-    if (targetText) return { targetText, weight: tailWeight, raw: normalizedLine, kind: 'colon' };
+    const targetText = cleanVoteTargetText(matchSlice(lineBodyOrig, m, 1));
+    if (targetText) return { targetText, weight: tailWeight, raw: orig, kind: 'colon' };
   }
-  m = /^加权\s+(.+?)\s*$/u.exec(lineBody);
+  m = /^加权\s+(.+?)\s*$/du.exec(lineBodyNorm);
   if (m) {
-    const rawTarget = m[1].trim();
-    if (!/^(?:规则|机制|算法|概率|方法|方式|说明|是什么|怎么|如何|什么)/u.test(rawTarget)) {
-      const targetText = cleanVoteTargetText(rawTarget);
-      if (targetText && Array.from(targetText).length <= 24) {
-        return { targetText, weight: tailWeight, raw: normalizedLine, kind: 'space' };
+    const rawTargetNorm = m[1].trim();
+    if (!/^(?:规则|机制|算法|概率|方法|方式|说明|是什么|怎么|如何|什么)/u.test(rawTargetNorm)) {
+      const targetText = cleanVoteTargetText(matchSlice(lineBodyOrig, m, 1));
+      if (targetText && charLength(targetText) <= 24) {
+        return { targetText, weight: tailWeight, raw: orig, kind: 'space' };
       }
     }
   }
 
   // 4) X加权[+N] / X 加权
-  m = new RegExp(`^(.+?)\\s*加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, 'u').exec(normalizedLine);
+  m = new RegExp(`^(.+?)\\s*加权(?:\\s*([+*x×])\\s*(\\d{1,2}))?\\s*${trailing}$`, 'du').exec(normalizedLine);
   if (m) {
-    const targetText = cleanVoteTargetText(m[1]);
-    if (targetText && Array.from(targetText).length <= 24) {
-      return { targetText, weight: m[2] ? parseVoteWeight(m[3]) : 1, raw: normalizedLine, kind: 'suffix' };
+    const targetText = cleanVoteTargetText(matchSlice(orig, m, 1));
+    if (targetText && charLength(targetText) <= 24) {
+      return { targetText, weight: m[2] ? parseVoteWeight(m[3]) : 1, raw: orig, kind: 'suffix' };
     }
   }
   return null;

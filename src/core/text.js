@@ -1,3 +1,5 @@
+import { normalizeDetection } from './variants.js';
+
 const NAMED_ENTITIES = {
   amp: '&',
   lt: '<',
@@ -164,7 +166,7 @@ export function cleanUbbToText(raw) {
 /** 统一的空白规范化；keepParagraphs=true 时保留至多一个空行。 */
 export function normalizePlainText(input, { keepParagraphs = true } = {}) {
   let text = String(input ?? '').replace(/\r\n?/g, '\n');
-  text = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '');
+  text = text.replace(/[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u206A-\u206F\uFEFF]/g, '');
   text = text.replace(/\u00a0|\u3000/g, ' ');
   text = text.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/^[ \t]+/g, '');
   text = text.replace(/[ \t]{2,}/g, ' ');
@@ -181,11 +183,12 @@ export function collapseWhitespace(input) {
 
 /**
  * 规范化安价内容，用于去重、项目聚合与结果匹配。
- * 使用 NFKC 统一全角/半角，去掉空白和末尾标点，英文转小写。
+ * 使用繁简/异体归一化与 NFKC 统一全半角，去掉空白和末尾标点，英文转小写。
  */
 export function normalizeContentKey(input) {
   let text = String(input ?? '');
   text = text.replace(/\[dice\][\s\S]*?\[\/dice\]/gi, '');
+  text = normalizeDetection(text);
   try {
     text = text.normalize('NFKC');
   } catch {
@@ -199,17 +202,21 @@ export function normalizeContentKey(input) {
 }
 
 export function stripLeadingListMarker(line) {
-  return String(line ?? '').replace(LEADING_LIST_RE, '');
+  const original = String(line ?? '');
+  const m = LEADING_LIST_RE.exec(normalizeDetection(original));
+  return m ? original.slice(m[0].length) : original;
 }
 
 export function stripLeadingAnjiaPrefix(line) {
-  return String(line ?? '').replace(/^\s*(?:第[一二三四五六七八九十百零〇两\d]+个?\s*)?(?:安价)\s*[：:]\s*/u, '');
+  const original = String(line ?? '');
+  const m = /^\s*(?:第[一二三四五六七八九十百零〇两\d]+个?\s*)?(?:安价)\s*[：:]\s*/u.exec(normalizeDetection(original));
+  return m ? original.slice(m[0].length) : original;
 }
 
 function isSeparatorOnlyLine(line) {
   const trimmed = line.trim();
   if (!trimmed) return true;
-  return SEPARATOR_ONLY_RE.test(trimmed) || SEPARATOR_WORD_RE.test(trimmed);
+  return SEPARATOR_ONLY_RE.test(trimmed) || SEPARATOR_WORD_RE.test(normalizeDetection(trimmed));
 }
 
 /**
@@ -224,8 +231,13 @@ export function extractOptionTitle(content) {
   if (!lines.length) return '';
 
   for (let i = 0; i < Math.min(lines.length, 4); i += 1) {
-    const m = /^(?:名|名称|名字)\s*[：:]\s*(.+)$/u.exec(stripLeadingListMarker(lines[i]));
-    if (m && m[1].trim()) return m[1].trim();
+    const rawLine = stripLeadingListMarker(lines[i]);
+    const m = /^(?:名|名称|名字)\s*[：:]\s*(.+)$/u.exec(normalizeDetection(rawLine));
+    if (m && m[1].trim()) {
+      // 归一化与原文等长：从原文同位置截取，保留用户原写法
+      const originalTitle = rawLine.slice(rawLine.length - m[1].length).trim();
+      if (originalTitle) return originalTitle;
+    }
   }
 
   let chosen = '';

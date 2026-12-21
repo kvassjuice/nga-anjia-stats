@@ -5,7 +5,7 @@
 一个为 NGA 安科 / 安价帖设计的只读统计脚本：输入帖子地址或 TID，按楼层、时间或“近 N 天 / 近 N 小时”筛选，自动识别安价提交与加权，汇总参与者、安价项目、次数、权重与结果，并在默认的“列表”标签页生成按时间顺序排列、可直接复制的编号列表（如 `1藤都子`、`2弦卷心`）。提供**油猴脚本界面**与**命令行工具**两种形态。
 
 [![CI](https://github.com/kvassjuice/nga-anjia-stats/actions/workflows/ci.yml/badge.svg)](https://github.com/kvassjuice/nga-anjia-stats/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.2.3-b4472f)](https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.3)
+[![Release](https://img.shields.io/badge/release-v1.2.4-b4472f)](https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.4)
 [![License](https://img.shields.io/badge/license-MIT-2c6a55)](LICENSE)
 
 ![NGA 安价统计：按时间顺序的编号列表（可直接复制）](docs/assets/screenshots/desktop-list.png)
@@ -18,6 +18,7 @@
   - 时间范围（北京时间 UTC+8，起止可精确到分钟/秒）；
   - **近 N 天 / 近 N 小时**：以运行时刻为终点向前滚动计算；未限定楼层时从帖子最新一页向前读取，覆盖到范围起点即提前停止，不必扫完整帖（超过最大页数时只保留最新若干页并提示）。
 - **安价识别**：标准模式兼容 `安价：`、`第一个安价：`、`强化安价：`、`安价人物：`、`安价道具：`、`安价装备：`、`安价武器和道具`，以及真实帖子常见的槽位写法 `安价1：`、`安价副本：`、`安价副本1：`，并支持 `安价特典：`、`安价—开局特典：`、`特典：` 等特典标签（中英文冒号、空格与连接符变体）；支持严格模式与自定义正则。
+- **繁体/变体归一化**：识别层内置繁→简单字映射与全半角、冒号变体、零宽字符归一化，`安價：`、`安價特典：`、`結果：`、`加權：`、全角 `安價１：`、`安價﹕`、日文 `安価` 等写法都能识别；展示、报告与编号列表仍保留用户原文。项目归并、去重、加权票与中选匹配均繁简互通（`聖光護盾` 与 `圣光护盾` 视为同一项目）。
 - **加权安价**：
   - 行内标注 `（权重2）`、`权重+1`、`权重×1.5`、`权重：3`、`（加权）` 等计入基础权重，并从项目名中自动剥离；
   - 引用原安价楼回复 `加权`、`加权+1`、`安价1：加权`，或写 `雷霆战锤加权`、`加权：圣光护盾`、`给xxx加权`，会给对应项目增加权重票；同一楼可以“加权票 + 新安价”混写；
@@ -40,8 +41,8 @@
 | 渠道 | 安装链接 | 说明 |
 | --- | --- | --- |
 | GitHub Release | [nga-anjia-stats.user.js](https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js) | 始终指向最新正式版 |
-| jsDelivr（固定版本） | [v1.2.3 / nga-anjia-stats.user.js](https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.3/dist/nga-anjia-stats.user.js) | 全球 CDN 加速 |
-| RawGithack（固定版本） | [v1.2.3 / nga-anjia-stats.user.js](https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.3/dist/nga-anjia-stats.user.js) | 备用 CDN |
+| jsDelivr（固定版本） | [v1.2.4 / nga-anjia-stats.user.js](https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.4/dist/nga-anjia-stats.user.js) | 全球 CDN 加速 |
+| RawGithack（固定版本） | [v1.2.4 / nga-anjia-stats.user.js](https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.4/dist/nga-anjia-stats.user.js) | 备用 CDN |
 | GitHub Pages 安装页 | [kvassjuice.github.io/nga-anjia-stats](https://kvassjuice.github.io/nga-anjia-stats/) | 图文介绍与一键安装入口 |
 | **Greasy Fork** | [NGA 安价统计](https://greasyfork.org/zh-CN/scripts/611620) | 用户脚本站点，脚本页含中文说明与更新记录；安装与自动更新由 Greasy Fork 托管 |
 | OpenUserJS | 待发布 | 登录接口当前对本机 IP 触发 24 小时认证限流，窗口重置后补发 |
@@ -232,7 +233,7 @@ npm run demo:serve
 - **脚本管理器**：使用 `GM_getValue`、`GM_setValue`、`GM_registerMenuCommand`、`GM_setClipboard` 四个标准授权，且全部有降级路径；不调用 `GM_xmlhttpRequest`。
 - **站点**：`bbs.nga.cn`、`ngabbs.com`、`nga.178.com`、`g.nga.cn`、`nga.donews.com`、`*.nga.cn`、`*.ngabbs.com`、`*.ngacn.cc` 的 `read.php*` 页面。
 - **Node.js**：CLI 与测试需要 Node.js 20+；开发使用 Node.js 22。
-- **已知边界**：仅支持单帖；单帖默认最多读取 800 页（可调至 5000）；只解析正文中明确写出的结果，不识别图片中的文字与骰点渲染值；`加权安价：xxx` 这类计分格式默认不识别；同一楼内以 `1：xxx / 2：xxx` 编号列表提交的多个副本选项按一条安价计（项目名取首个选项）。
+- **已知边界**：仅支持单帖；单帖默认最多读取 800 页（可调至 5000）；只解析正文中明确写出的结果，不识别图片中的文字与骰点渲染值；`加权安价：xxx` 这类计分格式默认不识别；同一楼内以 `1：xxx / 2：xxx` 编号列表提交的多个副本选项按一条安价计（项目名取首个选项）。自定义正则模式（`custom`）按原文匹配，不做繁简/全角归一化；标准/严格模式享受全部归一化能力。
 
 ## 隐私与使用边界
 
@@ -247,8 +248,8 @@ npm run demo:serve
 ```bash
 npm install
 npm run build        # 生成 dist/nga-anjia-stats.user.js / .meta.js / .cli.mjs
-npm test             # 73 项单元/集成测试
-npm run test:e2e     # 隔离无头 Chrome 端到端 + 移动端 + 加权帖 + 截图（32 项检查）
+npm test             # 94 项单元/集成测试
+npm run test:e2e     # 隔离无头 Chrome 端到端 33 项 + 移动端 + 加权帖 + 截图
 NGA_LIVE=1 npm run test:live   # 4 项真实 NGA 帖子只读集成测试（访问网络）
 npm run test:all     # build + 单元 + E2E
 ```
@@ -278,7 +279,7 @@ dist/           构建产物（已提交，可直接安装）
 
 ## 版本说明
 
-当前版本 **v1.2.3**（2026-12-19）。在 v1.0.0 基础上新增加权安价解析与统计、按时间顺序且可直接复制的编号列表（默认视图）、近 N 天/近 N 小时筛选（最新页向前提前停止），并进行了界面轻量化改版；v1.2.3 修复启动按钮文字对比度、NGA 内联 `Reply to [pid=...]` 引用加权未被计入、以及楼主发起安价的征集规则/“安价结果可能修改”被误判为结果提示的问题；详见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **v1.2.4**（2026-12-21）。在 v1.0.0 基础上新增加权安价解析与统计、按时间顺序且可直接复制的编号列表（默认视图）、近 N 天/近 N 小时筛选、特典标签与主题词标签；v1.2.4 新增繁简/异体/全角/零宽字符归一化层，修复繁体帖子识别与繁简混用的归并、去重、加权和结果匹配，并修复特典/副本标签重复触发的问题；详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢与许可
 

@@ -18,6 +18,7 @@ import {
   truncateText,
 } from './text.js';
 import { extractAnjiaFromText } from './triggers.js';
+import { normalizeDetection } from './variants.js';
 import { extractResultEvents, textsMatch } from './results.js';
 import { resolveAuthor, toIntegerOrNull } from './thread.js';
 import { extractQuoteInfo, extractWeightVoteLines, roundWeight } from './weights.js';
@@ -663,7 +664,7 @@ export async function analyzeThread({
 
     // 先识别并剔除“加权票”行（如“加权”“安价1：加权”“加权：xxx”），剩余正文再提取安价
     let bodyText = cleaned;
-    if (cleaned.includes('加权')) {
+    if (normalizeDetection(cleaned).includes('加权')) {
       const voteInfo = extractWeightVoteLines(cleaned);
       if (voteInfo.votes.length) {
         if (config.weighting) {

@@ -176,7 +176,7 @@
     <div class="wrap">
       <section class="hero">
         <div>
-          <p class="eyebrow">NGA 安科 · 安价统计工具 · v1.2.3</p>
+          <p class="eyebrow">NGA 安科 · 安价统计工具 · v1.2.4</p>
           <h1>把散落在楼层里的安价，<br>收拢成一份<em>可直接用</em>的列表。</h1>
           <p class="lead">输入帖子地址或 TID，按楼层、时间或“近 N 天 / 近 N 小时”筛选。自动识别安价与加权，默认给出按时间顺序排列、每行“序号+项目名”的编号列表，一点即复制；参与者、项目权重、结果记录与异常另页核对。油猴脚本与命令行都只做只读统计。</p>
           <div class="actions">
@@ -201,17 +201,17 @@
           <div class="channel">
             <div class="channel-title"><span>GitHub Release</span><small>推荐 · 始终最新</small></div>
             <div class="link-box"><code id="url-github">https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-github">复制</button></div>
-            <div class="channel-links"><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js">直接安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.3">查看 v1.2.3 发布说明</a></div>
+            <div class="channel-links"><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js">直接安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.4">查看 v1.2.4 发布说明</a></div>
           </div>
           <div class="channel">
-            <div class="channel-title"><span>jsDelivr</span><small>固定版本 v1.2.3</small></div>
-            <div class="link-box"><code id="url-jsdelivr">https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.3/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-jsdelivr">复制</button></div>
-            <div class="channel-links"><a href="https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.3/dist/nga-anjia-stats.user.js">从 jsDelivr 安装 →</a></div>
+            <div class="channel-title"><span>jsDelivr</span><small>固定版本 v1.2.4</small></div>
+            <div class="link-box"><code id="url-jsdelivr">https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.4/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-jsdelivr">复制</button></div>
+            <div class="channel-links"><a href="https://cdn.jsdelivr.net/gh/kvassjuice/nga-anjia-stats@v1.2.4/dist/nga-anjia-stats.user.js">从 jsDelivr 安装 →</a></div>
           </div>
           <div class="channel">
-            <div class="channel-title"><span>RawGithack</span><small>独立 CDN · 固定版本 v1.2.3</small></div>
-            <div class="link-box"><code id="url-githack">https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.3/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-githack">复制</button></div>
-            <div class="channel-links"><a href="https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.3/dist/nga-anjia-stats.user.js">从 RawGithack 安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/tree/main/dist">查看 dist 构建产物</a></div>
+            <div class="channel-title"><span>RawGithack</span><small>独立 CDN · 固定版本 v1.2.4</small></div>
+            <div class="link-box"><code id="url-githack">https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.4/dist/nga-anjia-stats.user.js</code><button class="copy-btn" type="button" data-copy="url-githack">复制</button></div>
+            <div class="channel-links"><a href="https://raw.githack.com/kvassjuice/nga-anjia-stats/v1.2.4/dist/nga-anjia-stats.user.js">从 RawGithack 安装 →</a><a href="https://github.com/kvassjuice/nga-anjia-stats/tree/main/dist">查看 dist 构建产物</a></div>
           </div>
         </div>
       </section>
@@ -267,6 +267,7 @@
               <li>编号行 <code>1、安价：选项A</code>；同楼多个触发词分别计数</li>
               <li>槽位/副本写法：<code>安价1：xxx</code>、<code>安价副本：xxx</code>、<code>安价副本1：xxx</code></li>
               <li>特典标签：<code>安价特典：xxx</code>、<code>安价—开局特典：xxx</code>、<code>特典：xxx</code>（支持中英文冒号与空格变体）</li>
+              <li>繁体/全角/冒号变体：<code>安價：xxx</code>、<code>安價１：xxx</code>、<code>安價特典：xxx</code>、<code>加權：xxx</code>（识别归一化，展示保留原文；繁简写法在去重与匹配中互通）</li>
               <li>类别写法：<code>安价人物：xxx</code>、<code>安价装备：</code>、<code>安价武器和道具</code> 等</li>
               <li>加权：<code>（权重2）</code>、<code>权重+1</code> 计入基础权重；引用安价楼回复 <code>加权</code> 或写 <code>加权：选项名</code> 计入加权票</li>
               <li>自定义正则模式：第一个捕获组为安价内容</li>
@@ -333,11 +334,11 @@
 
   <footer>
     <div class="wrap footer-inner">
-      <div>NGA 安价统计 v1.2.3 · MIT License · 与 NGA 官方无关，请遵守论坛规则使用。</div>
+      <div>NGA 安价统计 v1.2.4 · MIT License · 与 NGA 官方无关，请遵守论坛规则使用。</div>
       <div class="footer-links">
         <a href="https://github.com/kvassjuice/nga-anjia-stats">GitHub</a>
         <a href="https://github.com/kvassjuice/nga-anjia-stats/issues">问题反馈</a>
-        <a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.3">v1.2.3 Release</a>
+        <a href="https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.4">v1.2.4 Release</a>
       </div>
     </div>
   </footer>

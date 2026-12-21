@@ -1,6 +1,7 @@
 import { AnjiaError } from './errors.js';
 import { MATCH_MODES, MAX_CONTENT_CHARS } from './constants.js';
 import { makeLabel, makeProjectKey, normalizeContentKey, normalizePlainText, stripLeadingListMarker, truncateText } from './text.js';
+import { normalizeDetection } from './variants.js';
 import { describeWeightMarkers, parseWeightAnnotations } from './weights.js';
 
 const QUALIFIER_TOKEN = '第[一二三四五六七八九十百零〇两\\d]+(?:个|次|轮|条|项)?|自己的?|我的?|再|补充|追加|更正|修改|替换|长期|角色|人物|武学|强化(?:兑换)?|兑换|血统|技能|武器|装备|道具|魔法|器官|物品|设计|候选';
@@ -99,8 +100,12 @@ function isAllowedQualifierPrefix(prefixRaw, atLineStart = false) {
   return p === '';
 }
 
-function parseCategoryTrigger(line) {
-  const m = CATEGORY_LINE_RE.exec(line);
+/**
+ * 解析类别触发（“安价道具：xxx”“安价武器 xxx”等）。
+ * line 为原文，normLine 为等长的归一化文本（繁→简/全角→半角），匹配用归一化文本、返回内容切回原文。
+ */
+function parseCategoryTrigger(line, normLine) {
+  const m = CATEGORY_LINE_RE.exec(normLine);
   if (!m) return null;
   const prefix = m[1];
   const core = `安价${m[2]}`;
@@ -124,9 +129,8 @@ function parseCategoryTrigger(line) {
   const spaceMatch = /^[ \t]+(\S[\s\S]*)$/u.exec(tail);
   if (spaceMatch) {
     if (CALL_WORD_RE.test(core)) return null;
-    const content = spaceMatch[1];
-    const contentCol = line.length - content.length;
-    return { startCol: prefix.length, contentCol, kind: 'category', inline: content };
+    const contentCol = prefix.length + core.length + (tail.length - spaceMatch[1].length);
+    return { startCol: prefix.length, contentCol, kind: 'category', inline: line.slice(contentCol) };
   }
 
   // 形如“安价魔法回路相关”：允许类别词后紧跟 1–6 个字的修饰语，但排除征集/结算类通知
@@ -138,13 +142,15 @@ function parseCategoryTrigger(line) {
 }
 
 function detectLineTriggers(line, allowCategory) {
+  // 归一化文本与原文等长：触发词匹配用归一化文本，行切片仍取原文，保留用户写法
+  const norm = normalizeDetection(line);
   const triggers = [];
   // 主题词前缀（如“魔药教授安价：”）只允许在行首位置生效，句中小心别放宽
-  const atLineStart = (index) => !/[\u3002\uff01\uff1f\uff0c\uff1b\u2026]/u.test(line.slice(0, index));
+  const atLineStart = (index) => !/[\u3002\uff01\uff1f\uff0c\uff1b\u2026]/u.test(norm.slice(0, index));
   COLON_TRIGGER_RE.lastIndex = 0;
   let m;
-  while ((m = COLON_TRIGGER_RE.exec(line))) {
-    if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
+  while ((m = COLON_TRIGGER_RE.exec(norm))) {
+    if (isAllowedQualifierPrefix(norm.slice(0, m.index), atLineStart(m.index))) {
       triggers.push({
         startCol: m.index,
         contentCol: m.index + m[0].length,
@@ -156,13 +162,13 @@ function detectLineTriggers(line, allowCategory) {
   if (allowCategory) {
     // 主题词标签写法只在 standard 模式生效：严格模式只认冒号/槽位/特典，类别词由 category 规则负责。
     LABEL_TRIGGER_RE.lastIndex = 0;
-    while ((m = LABEL_TRIGGER_RE.exec(line))) {
+    while ((m = LABEL_TRIGGER_RE.exec(norm))) {
       const label = m[0].slice(2, -1).replace(/[\s—–\-~～]/gu, '');
       if (!label || LABEL_EXCLUDE_RE.test(label)) continue;
       // 纯数字/中文数字归 SLOT 规则（“安价2：”）；类别词归 category 规则。避免重复计数。
       if (/^[\d一二三四五六七八九十]+$/u.test(label)) continue;
       if (CATEGORY_WORDS.some((word) => label === word)) continue;
-      if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
+      if (isAllowedQualifierPrefix(norm.slice(0, m.index), atLineStart(m.index))) {
         triggers.push({
           startCol: m.index,
           contentCol: m.index + m[0].length,
@@ -174,8 +180,8 @@ function detectLineTriggers(line, allowCategory) {
   }
   for (const triggerRe of [SLOT_TRIGGER_RE, COPY_TRIGGER_RE]) {
     triggerRe.lastIndex = 0;
-    while ((m = triggerRe.exec(line))) {
-      if (isAllowedQualifierPrefix(line.slice(0, m.index), atLineStart(m.index))) {
+    while ((m = triggerRe.exec(norm))) {
+      if (isAllowedQualifierPrefix(norm.slice(0, m.index), atLineStart(m.index))) {
         triggers.push({
           startCol: m.index,
           contentCol: m.index + m[0].length,
@@ -187,8 +193,8 @@ function detectLineTriggers(line, allowCategory) {
   }
   for (const [triggerRe, kind] of [[TRIVIA_TRIGGER_RE, 'special'], [STANDALONE_TRIVIA_RE, 'special']]) {
     triggerRe.lastIndex = 0;
-    while ((m = triggerRe.exec(line))) {
-      const prefix = line.slice(0, m.index).trim();
+    while ((m = triggerRe.exec(norm))) {
+      const prefix = norm.slice(0, m.index).trim();
       // “那么先安价特典：”这类口语前缀允许；含征集/结算词的前缀仍排除
       if (prefix.length <= 8 && !CALL_WORD_RE.test(prefix)) {
         triggers.push({
@@ -201,16 +207,22 @@ function detectLineTriggers(line, allowCategory) {
     }
   }
   if (allowCategory) {
-    const category = parseCategoryTrigger(line);
+    const category = parseCategoryTrigger(line, norm);
     if (category) triggers.push(category);
   }
-  triggers.sort((a, b) => a.startCol - b.startCol || a.contentCol - b.contentCol);
-  return triggers;
+  // 主题词标签与更具体的规则（特典/副本/槽位/类别组合）可能落在同一段文字上；
+  // 保留具体规则，去掉重复的 label 触发，避免同一条安价多出一条“内容为空”的无效记录。
+  const specificSpans = new Set(
+    triggers.filter((t) => t.kind !== 'label').map((t) => `${t.startCol}:${t.contentCol}`),
+  );
+  const deduped = triggers.filter((t) => t.kind !== 'label' || !specificSpans.has(`${t.startCol}:${t.contentCol}`));
+  deduped.sort((a, b) => a.startCol - b.startCol || a.contentCol - b.contentCol);
+  return deduped;
 }
 
 function cleanBlockContent(raw) {
   let text = normalizePlainText(raw, { keepParagraphs: true });
-  text = text.replace(/^[ \t]*[：:]+[ \t]*/u, '');
+  text = text.replace(/^[ \t]*[：:∶﹕︰]+[ \t]*/u, '');
   if (text.length > MAX_CONTENT_CHARS) text = text.slice(0, MAX_CONTENT_CHARS).trimEnd();
   return text.trim();
 }
@@ -220,7 +232,7 @@ export function classifyContent(content) {
   const cleaned = String(content ?? '').trim();
   if (!cleaned) return { valid: false, reason: '内容为空' };
   if (PUNCT_ONLY_RE.test(cleaned)) return { valid: false, reason: '仅包含标点或符号' };
-  const compact = cleaned.replace(/\s+/g, '');
+  const compact = normalizeDetection(cleaned.replace(/\s+/g, ''));
   if (PLACEHOLDER_WORDS.test(compact)) return { valid: false, reason: '占位或无效内容' };
   return { valid: true, reason: null, content: cleaned };
 }
@@ -245,7 +257,8 @@ function buildItem(content, meta, mode, weightInfo = null) {
 function pushExtracted(rawContent, meta, mode, { items, invalid, allowWeights = true }) {
   const original = cleanBlockContent(rawContent);
   // 楼主发起新一轮安价时写的“安价要求/安价截止时间/安价时间”是征集规则，不是参与者提交的安价项目
-  if (SOLICITATION_RE.test(original)) return;
+  // 用归一化文本匹配（繁体“安價要求”、全角符号同样排除）；展示内容仍保留原文
+  if (SOLICITATION_RE.test(normalizeDetection(original))) return;
   const stripped = allowWeights
     ? parseWeightAnnotations(original)
     : { content: original, weight: 1, changed: false, markers: [] };
