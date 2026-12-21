@@ -2,7 +2,24 @@
 
 本文档记录各版本发布位置、各分发渠道的实测结果、校验和，以及 Greasy Fork / OpenUserJS 两个脚本站点的发布状态。验证时间以各节标注为准（北京时间），所有下载均从公网地址实测并比对 SHA-256。
 
-## 当前版本 v1.2.3（2026-12-20）
+## 当前版本 v1.2.4（2026-12-21）
+
+新增文本变体归一化层：繁体/异体/全角/冒号变体/零宽字符与常见日文新字体都能识别；识别归一化不改写展示，项目归并、去重、加权票与结果匹配繁简互通；顺带修复特典/副本标签重复触发产生空无效记录的问题。
+
+| 项目 | 地址 / 值 |
+| --- | --- |
+| Release | <https://github.com/kvassjuice/nga-anjia-stats/releases/tag/v1.2.4>（Release ID `491155527`） |
+| 标签 / 发布提交 | `v1.2.4` / `6f24518`（`feat: v1.2.4 繁简/异体/全角归一化，修复繁体识别与繁简互通匹配`） |
+| 一键直装 | <https://github.com/kvassjuice/nga-anjia-stats/releases/latest/download/nga-anjia-stats.user.js> |
+| raw / jsDelivr / RawGithack | `@version 1.2.4`，295,254 字节（288.3 KiB） |
+| 本地构建 SHA-256 | `59fa93046c03a19dbb5b1cf785bb001f999e04e741c88521cf26c1ffda0718fc` |
+| Greasy Fork | 自动同步已配置（代码源 raw main dist）；发布后多次检查仍为 1.2.3，自动同步有延迟，待其下次轮询同步 |
+| GitHub Pages | <https://kvassjuice.github.io/nga-anjia-stats/> 已更新至 v1.2.4 |
+| OpenUserJS | 仍为 1.2.1：OJJS 登录会话过期且独立 Chrome profile 未能完成登录，待用户登录后更新 |
+
+验证：单元/集成 94/94（新增 `tests/unit/traditional.test.js` 7 项）；E2E 隔离无头 Chrome 全流程 33 项通过；Release 最新版 / 固定版 / raw main / jsDelivr / RawGithack 五个渠道均返回 HTTP 200 且 SHA-256 与本地构建一致；自定义正则模式保持按原文匹配。
+
+## v1.2.3（2026-12-20）
 
 修正 48092885 帖「魔药学安价」（#337 起）的编号列表：改用人工核对后的正确名单，其余统计规则不变。
 
